@@ -1,0 +1,276 @@
+"""Tests for when passes run, and what counts as a finished pass."""
+import asyncio
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
+
+import custom_components.vacuum_scheduler as vs
+from custom_components.vacuum_scheduler.const import DOMAIN
+
+VACUUM = "vacuum.robot"
+HOME = "zone.home"
+SWITCH = "input_boolean.semester"
+MOP = "select.mop_intensity"
+ROOMS = [{"segment_id": "16", "name": "Kök"}, {"segment_id": "17", "name": "Hall"}]
+DATA = {
+    "vacuum_entity": VACUUM,
+    "presence_entity": HOME,
+    "away_delay_minutes": 10,
+    "profile_entity": SWITCH,
+    "rooms": ROOMS,
+}
+
+
+def block(block_id, rooms, cycles=1, mode="vacuum"):
+    return {"id": block_id, "rooms": rooms, "cycles": cycles, "mode": mode}
+
+
+@pytest.fixture(autouse=True)
+def _setup(enable_custom_integrations):
+    with (
+        patch.object(vs, "_async_register_frontend", AsyncMock()),
+        patch.object(vs, "async_remove_panel"),
+        patch.object(vs, "CYCLE_SETTLE_SECONDS", 0.05),
+        patch.object(vs, "PAUSED_GIVE_UP_SECONDS", 0.05),
+        patch.object(vs, "CYCLE_START_GRACE_SECONDS", 0.3),
+    ):
+        yield
+
+
+@pytest.fixture
+async def start(hass):
+    """Set up the integration with someone home and the vacuum docked."""
+    for dep in ("frontend", "http", "panel_custom"):
+        hass.config.components.add(dep)
+    async_mock_service(hass, "persistent_notification", "create")
+    hass.states.async_set(HOME, "1")
+    hass.states.async_set(SWITCH, "off")
+    hass.states.async_set(
+        VACUUM, "docked", {"fan_speed": "turbo", "fan_speed_list": ["off", "balanced", "turbo"]}
+    )
+    hass.states.async_set(MOP, "off", {"options": ["off", "low", "medium"]})
+
+    async def _start(normal=(), semester=(), options=None, **data):
+        entry = MockConfigEntry(domain=DOMAIN, data={**DATA, **data}, options=options or {})
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        for profile, blocks in (("normal", normal), ("semester", semester)):
+            await hass.services.async_call(
+                DOMAIN, "set_blocks", {"profile": profile, "blocks": list(blocks)}, blocking=True
+            )
+        return entry
+
+    return _start
+
+
+@pytest.fixture
+def sent(hass):
+    return async_mock_service(hass, "vacuum", "send_command")
+
+
+def segments(sent):
+    return [c.data["params"] for c in sent]
+
+
+async def tick(seconds=0.02):
+    await asyncio.sleep(seconds)
+
+
+async def leave(hass):
+    hass.states.async_set(HOME, "0")
+    await tick()
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+
+
+async def robot(hass, *states):
+    attributes = hass.states.get(VACUUM).attributes
+    for state in states:
+        hass.states.async_set(VACUUM, state, attributes)
+        await tick(0.01)
+
+
+def run_state(hass, entry):
+    return hass.data[DOMAIN][entry.entry_id]["store"].data["run_state"]
+
+
+async def test_passes_run_one_after_another(hass, start, sent):
+    entry = await start([block("a", ["16"]), block("b", ["17"])])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    await tick(0.1)
+    assert segments(sent) == [[16]]
+    assert run_state(hass, entry)["cleaned_rooms"] == []
+
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    assert segments(sent) == [[16], [17]]
+    assert run_state(hass, entry)["cleaned_rooms"] == ["16"]
+
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+    assert run_state(hass, entry)["cleaned_rooms"] == ["16", "17"]
+    assert set(run_state(hass, entry)["last_run"]) == {"a", "b"}
+
+
+async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
+    await start([block("a", ["16"], cycles=2)])
+    await leave(hass)
+    await robot(hass, "cleaning", "returning", "docked", "cleaning")
+    await tick(0.1)
+    assert len(sent) == 1
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize("stop", ["paused", "error"])
+async def test_interrupted_pass_stops_and_runs_next_time(hass, start, sent, stop):
+    entry = await start([block("a", ["16"], cycles=2), block("b", ["17"])])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "1")
+    await robot(hass, stop, "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 1
+    assert run_state(hass, entry)["cleaned_rooms"] == []
+    assert run_state(hass, entry)["last_run"] == {}
+
+    await leave(hass)
+    assert segments(sent) == [[16], [16]]
+
+
+async def test_no_new_cycle_when_someone_is_home(hass, start, sent):
+    await start([block("a", ["16"], cycles=2)])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "1")
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 1
+
+
+async def test_vacuum_that_never_starts_is_not_counted(hass, start, sent):
+    entry = await start([block("a", ["16"])])
+    await leave(hass)
+    await tick(0.4)
+    assert len(sent) == 1
+    assert run_state(hass, entry)["last_run"] == {}
+
+
+async def test_runs_once_a_day(hass, start, sent):
+    await start([block("a", ["16"])])
+    await leave(hass)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+    hass.states.async_set(HOME, "1")
+    await tick()
+    await leave(hass)
+    assert len(sent) == 1
+
+
+async def test_busy_vacuum_is_retried(hass, start, sent):
+    await start([block("a", ["16"])])
+    await robot(hass, "cleaning")
+    await leave(hass)
+    assert len(sent) == 0
+    await robot(hass, "docked")
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=20))
+    await tick()
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("interval", "days_ago", "due"), [(1, 0, False), (1, 1, True), (3, 2, False), (3, 3, True)])
+async def test_vacation_interval(hass, start, interval, days_ago, due):
+    b = block("s", ["16"])
+    entry = await start(semester=[b], semester_interval_days=interval)
+    store = hass.data[DOMAIN][entry.entry_id]["store"]
+    day = dt_util.now().date() - timedelta(days=days_ago)
+    store.data["run_state"]["last_run"]["s"] = day.isoformat()
+    assert vs._is_due(entry, store, "semester", b) is due
+
+
+@pytest.mark.parametrize(("switch", "expected"), [("on", [[16]]), ("off", [])])
+async def test_daily_check_only_runs_vacation_passes(hass, start, sent, switch, expected):
+    captured = []
+    with patch.object(
+        vs, "async_track_time_change", side_effect=lambda h, cb, **kw: captured.append(cb) or (lambda: None)
+    ):
+        await start([block("n", ["17"])], [block("s", ["16"])])
+    hass.states.async_set(SWITCH, switch)
+    hass.states.async_set(HOME, "0")
+    await tick()
+    # The away countdown is still pending: leave it to that.
+    captured[0](dt_util.now())
+    await tick()
+    assert segments(sent) == []
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    vs._cancel_away_timer(hass, entry)
+    captured[0](dt_util.now())
+    await tick()
+    assert segments(sent) == expected
+
+
+async def test_manual_run(hass, start, sent):
+    entry = await start([block("a", ["16"])])
+    call = {"profile": "normal", "block_id": "a"}
+    await hass.services.async_call(DOMAIN, "run_block_now", call, blocking=True)
+    await tick()
+    assert segments(sent) == [[16]]
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "run_block_now", call, blocking=True)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+    assert run_state(hass, entry)["last_run"] == {}
+
+
+@pytest.mark.parametrize(
+    ("mode", "fan", "water"),
+    [("vacuum", [], []), ("mop", ["off"], ["medium"]), ("vacuum_mop", [], ["medium"])],
+)
+async def test_clean_mode(hass, start, sent, mode, fan, water):
+    fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
+    water_calls = async_mock_service(hass, "select", "select_option")
+    await start([block("a", ["16"], mode=mode)], mop_intensity_entity=MOP)
+    await leave(hass)
+    assert [c.data["fan_speed"] for c in fan_calls] == fan
+    assert [c.data["option"] for c in water_calls] == water
+    assert len(sent) == 1
+
+
+async def test_vacuum_mode_restores_suction_after_mopping(hass, start, sent):
+    fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
+    hass.states.async_set(VACUUM, "docked", {"fan_speed": "off", "fan_speed_list": ["off", "balanced"]})
+    await start([block("a", ["16"])], mop_intensity_entity=MOP)
+    await leave(hass)
+    assert [c.data["fan_speed"] for c in fan_calls] == ["balanced"]
+
+
+async def test_cleared_profile_switch_stays_cleared(hass, start):
+    options = {k: v for k, v in DATA.items() if k != "profile_entity"}
+    entry = await start(options=options)
+    hass.states.async_set(SWITCH, "on")
+    assert vs._active_profile(hass, entry) == "normal"
+
+
+async def test_upgrade_from_old_storage(hass, start, hass_storage):
+    hass_storage["vacuum_scheduler_data"] = {
+        "version": 1,
+        "key": "vacuum_scheduler_data",
+        "data": {
+            "rooms": ROOMS,
+            "schedules": {"normal": [], "semester": []},
+            "run_state": {"date": "2026-01-01", "triggered_blocks": ["a"], "cleaned_rooms": ["16"]},
+        },
+    }
+    entry = await start()
+    assert run_state(hass, entry)["last_run"] == {}
+    assert run_state(hass, entry)["cleaned_rooms"] == []

@@ -1,12 +1,18 @@
 {
   "domain": "vacuum_scheduler",
   "name": "Vacuum Scheduler",
-  "version": "0.1.0",
+  "codeowners": [
+    "@Cebbas"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
   "documentation": "https://github.com/Cebbas/vacuum_scheduler",
-  "issue_tracker": "https://github.com/Cebbas/vacuum_scheduler/issues",
-  "dependencies": [],
-  "codeowners": ["@Cebbas"],
-  "requirements": [],
   "iot_class": "local_push",
-  "config_flow": true
+  "issue_tracker": "https://github.com/Cebbas/vacuum_scheduler/issues",
+  "requirements": [],
+  "version": "0.2.0"
 }

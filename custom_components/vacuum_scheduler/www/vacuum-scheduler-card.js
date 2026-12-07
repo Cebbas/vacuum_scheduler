@@ -285,7 +285,10 @@ class VacuumSchedulerCard extends HTMLElement {
   }
 }
 
-customElements.define("vacuum-scheduler-card", VacuumSchedulerCard);
+// A dashboard resource added by hand may already have loaded this under another URL.
+if (!customElements.get("vacuum-scheduler-card")) {
+  customElements.define("vacuum-scheduler-card", VacuumSchedulerCard);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push({

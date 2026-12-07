@@ -9,9 +9,12 @@ CONF_PROFILE_ENTITY = "profile_entity"  # e.g. input_boolean.semester_lage
 CONF_ROOMS_RAW = "rooms_raw"  # textarea: "segment_id,name" per line
 CONF_PRESENCE_ENTITY = "presence_entity"  # zone/person/device_tracker - drives triggering
 CONF_AWAY_DELAY_MINUTES = "away_delay_minutes"
+CONF_SEMESTER_INTERVAL_DAYS = "semester_interval_days"
+CONF_MOP_INTENSITY_ENTITY = "mop_intensity_entity"  # Roborock's "Mop intensity" select
 
 DEFAULT_PROFILES = ["normal", "semester"]
 DEFAULT_AWAY_DELAY_MINUTES = 10
+DEFAULT_SEMESTER_INTERVAL_DAYS = 1
 
 EVENT_SCHEDULE_UPDATED = "vacuum_scheduler_schedule_updated"
 
@@ -22,10 +25,14 @@ MIN_CYCLES = 1
 MAX_CYCLES = 3
 DEFAULT_CYCLES = 1
 
-# Between repeat app_segment_clean cycles: how long to wait for the vacuum to
-# report it has actually started, and then finished, before firing the next one.
-CYCLE_START_GRACE_SECONDS = 30
-CYCLE_COMPLETE_TIMEOUT_SECONDS = 90 * 60
+# Following a segment clean through the vacuum's reported state.
+CYCLE_START_GRACE_SECONDS = 120  # command sent -> 'cleaning'
+CYCLE_COMPLETE_TIMEOUT_SECONDS = 4 * 60 * 60
+CYCLE_SETTLE_SECONDS = 5 * 60  # docked this long = done, not a mop wash/bin emptying
+PAUSED_GIVE_UP_SECONDS = 15 * 60
+
+RETRY_SECONDS = 5 * 60  # vacuum busy/unavailable when a pass should start
+DAILY_CHECK_HOUR = 10  # when vacation passes run on days nobody leaves home
 
 # Sidebar panel: serves www/ straight from the integration, no manual
 # copy-to-config/www or Lovelace resource registration needed.

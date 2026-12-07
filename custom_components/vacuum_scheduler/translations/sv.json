@@ -11,12 +11,14 @@
           "vacuum_entity": "Dammsugarentitet",
           "presence_entity": "Närvaroentitet (ingen hemma = städa)",
           "away_delay_minutes": "Minuter tomt innan ett pass startar",
-          "profile_entity": "Profilväxlare (valfritt)"
+          "profile_entity": "Profilväxlare (valfritt)",
+          "semester_interval_days": "Dagar mellan semesterpass",
+          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, krävs för moppning)"
         }
       },
       "rooms": {
         "title": "Koppla rum till segment-ID:n",
-        "description": "Ett rum per rad: segment_id,namn. Hitta segment-ID:n genom att köra en manuell rumsstädning från Roborock-appen och kolla loggboken för dammsugarentiteten. Bygg själva städpassen (rum, varv, dammsug/mopp) efteråt i Vacuum Scheduler-panelen i sidomenyn.",
+        "description": "Ett rum per rad: segment_id,namn. Hitta segment-ID:n genom att köra åtgärden roborock.get_maps på dammsugarentiteten. Bygg själva städpassen (rum, varv, dammsug/mopp) efteråt i Vacuum Scheduler-panelen i sidomenyn.",
         "data": {
           "rooms_raw": "Rum"
         }
@@ -35,7 +37,9 @@
           "vacuum_entity": "Dammsugarentitet",
           "presence_entity": "Närvaroentitet (ingen hemma = städa)",
           "away_delay_minutes": "Minuter tomt innan ett pass startar",
-          "profile_entity": "Profilväxlare (valfritt)"
+          "profile_entity": "Profilväxlare (valfritt)",
+          "semester_interval_days": "Dagar mellan semesterpass",
+          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, krävs för moppning)"
         }
       },
       "rooms": {

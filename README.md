@@ -37,13 +37,15 @@ Kräver Home Assistant 2024.7 eller senare.
      (standard: 10 min) – så en snabb sopsortering inte triggar städning.
    - Valfritt: välj en `input_boolean` (t.ex. `input_boolean.semester_lage`)
      som styr vilken profil (Normal/Semester) som är aktiv.
+   - Ange hur många dagar det ska gå mellan semesterpassen (standard: 1, alltså
+     varje dag).
+   - Valfritt, krävs för moppning: välj Roborock-integrationens
+     select-entitet **Mop intensity** (moppintensitet).
    - Nästa steg: lista dina rum som `segment_id,namn` – en rad per rum.
 
-     **Så hittar du segment-ID:n:** kör en manuell rumsstädning per rum från
-     Roborock-appen, ett rum i taget, och titta i loggboken/historiken för din
-     `vacuum`-entitet (attributet som visar vilket segment som städades). Om
-     du redan har jobbat med `app_segment_clean` tidigare har du sannolikt
-     redan siffrorna.
+     **Så hittar du segment-ID:n:** kör åtgärden `roborock.get_maps` på din
+     `vacuum`-entitet under **Utvecklarverktyg → Åtgärder**. Svaret listar
+     rummen med ID och namn för varje karta.
 
    - Efter installation kan du ändra dammsugare/närvaroentitet/väntetid/
      profilväxlare/rum via **Inställningar → Enheter & tjänster → Vacuum
@@ -66,21 +68,19 @@ Kräver Home Assistant 2024.7 eller senare.
 
 ## Vad integrationen gör – och inte gör
 
-Den **bygger och sparar pass, och startar segment-städning när huset varit
-tomt tillräckligt länge**. Den rör inte pausa/återuppta-logiken när du kommer
-hem mitt i en städning – det är kvar som vanliga HA-automationer (precis som
-vi skissade tidigare i konversationen):
+Den **bygger och sparar pass, och kör dem ett i taget när huset varit tomt
+tillräckligt länge**. Den pausar inte dammsugaren när du kommer hem, men den
+startar inga nya varv eller pass så länge någon är hemma. Vill du att den ska
+avbryta och åka hem till dockan lägger du till en vanlig automation:
 
 ```yaml
 automation:
-  - alias: "Dammsugare - pausa vid hemkomst"
+  - alias: "Dammsugare - avbryt vid hemkomst"
     trigger:
-      - trigger: state
-        entity_id: zone.home
-    condition:
-      - condition: numeric_state
+      - trigger: numeric_state
         entity_id: zone.home
         above: 0
+    condition:
       - condition: state
         entity_id: vacuum.din_dammsugare
         state: cleaning
@@ -89,35 +89,16 @@ automation:
         target:
           entity_id: vacuum.din_dammsugare
       - delay: "00:01:30"
-      - action: vacuum.send_command
+      - action: vacuum.return_to_base
         target:
           entity_id: vacuum.din_dammsugare
-        data:
-          command: app_charge
-      - action: input_boolean.turn_on
-        target:
-          entity_id: input_boolean.stadning_avbruten
-
-  - alias: "Dammsugare - återuppta vid ny frånvaro"
-    trigger:
-      - trigger: numeric_state
-        entity_id: zone.home
-        below: 1
-    condition:
-      - condition: state
-        entity_id: input_boolean.stadning_avbruten
-        state: "on"
-    action:
-      - action: vacuum.start
-        target:
-          entity_id: vacuum.din_dammsugare
-      - action: input_boolean.turn_off
-        target:
-          entity_id: input_boolean.stadning_avbruten
 ```
 
-Lägg `condition: state, entity_id: input_boolean.semester_lage, state: "off"`
-på båda om du bara vill ha pausa/återuppta-beteendet under normalläge.
+Någon automation för att återuppta behövs inte: ett avbrutet pass räknas inte
+som klart, utan körs om från början nästa gång huset varit tomt. **Har du en
+äldre "återuppta vid ny frånvaro"-automation bör du ta bort den**, annars städas
+rummen två gånger. Pausen i automationen ovan är viktig: det är den som visar
+att städningen avbröts och inte blev klar.
 
 ## Testa ett pass direkt
 
@@ -134,45 +115,39 @@ data:
 `block_id` hittar du i attributen på
 `sensor.vacuum_scheduler_normal_schedule` (`blocks`-listan).
 
-## Vad som är nytt sen sist
+`run_block_now` ignorerar både närvaro och spärren mot dubbelstädning.
 
-- **Närvarostyrt istället för klockstyrt** – pass triggas av att huset varit
-  tomt i `away_delay_minutes`, inte av dag+klockslag. Listbyggaren i
-  sidomenyn ersätter den gamla drag-kalendern.
-- **Antal varv & läge per pass** – varje pass har `cycles` (1–3, körs som
-  upprepade `app_segment_clean`-anrop) och `mode` (dammsug/mopp/bägge).
-  **Obs:** den faktiska enhetskommandot för mopp/bägge är inte ihopkopplat
-  ännu – det varierar mellan Roborock-modell/integration. Just nu körs alltid
-  en vanlig dammsugningsomgång oavsett valt läge, och en varning loggas. Fyll
-  i rätt tjänsteanrop i `_apply_clean_mode()` i `__init__.py` när du hittat
-  rätt kommando för din modell (samma typ av verifiering som segment-ID:n).
-- **Spärr mot dubbelstädning** – varje rum som redan städats någon gång under
-  dagen (oavsett vilket pass eller vilken profil) hoppas över om det dyker
-  upp i ytterligare ett pass samma dag. Nollställs automatiskt vid midnatt.
-  Det gör att flera bortavaro-cykler samma dag inte städar om samma rum.
-- **Uppstart medan borta** – är huset redan tomt när HA startar om,
-  återupptas nedräkningen där den skulle ha varit (baserat på när
-  närvaroentiteten senast ändrades) istället för att vänta en helt ny
-  väntetid.
-- **Felnotis** – om dammsugarentiteten går in i `error`-state skickas en
-  `persistent_notification` med felbeskrivningen, så du vet om ett pass
-  avbröts.
-- `vacuum_scheduler.run_block_now` ignorerar dubbelstädnings-spärren
-  medvetet, så du alltid kan tvinga fram en test-körning oavsett vad som
-  redan städats.
+## Så fungerar passen
 
-## Vad som fortfarande återstår (kräver din riktiga maskin)
+- **Ett i taget** – nästa varv eller pass startar först när dammsugaren stått
+  i dockan i 5 minuter. Korta dockningar för mopptvätt eller tömning räknas
+  alltså inte som klart. Måste den ladda mitt i ett pass tolkas det däremot som
+  att passet är klart.
+- **En gång per dag** – varje pass körs högst en gång per dag, och ett rum som
+  redan städats under dagen hoppas över i senare pass.
+- **Avbrutna pass** – pausas städningen utan att återupptas, eller går
+  dammsugaren i fel, körs passet om nästa gång huset blir tomt.
+- **Semester** – semesterpass körs med det intervall du valt. Är huset tomt
+  flera dagar i rad startar de klockan 10.
+- **Upptagen dammsugare** – städar den redan eller är otillgänglig görs ett
+  nytt försök var 5:e minut så länge huset är tomt.
+- **Läge** – Dammsug stänger av vattnet, Mopp stänger av suget och Bägge
+  använder båda. Utan vald moppintensitet (eller om modellen saknar sugläget
+  `off`) körs passet med dammsugarens aktuella inställningar och en varning
+  loggas.
+- **Felnotis** – går dammsugaren in i `error` skapas en notis i Home Assistant.
 
-- **Verifiera segment-ID-mappningen** – det här går inte att testa utan
-  åtkomst till din Roborock. Kör `vacuum_scheduler.run_block_now` på ett
-  litet testpass med ett enda rum och se i Roborock-appen att rätt rum
-  faktiskt städas. Justera `segment_id` i rumslistan (options-flowet på
-  integrationen) om det städar fel rum.
-- **Hitta rätt kommando för mopp/bägge-läge** – se ovan under "Antal varv &
-  läge per pass". Kolla vilka tjänster din Roborock-integration exponerar
-  (Utvecklarverktyg → Tjänster, sök på din `vacuum.*`-entitet) för att hitta
-  rätt anrop, fyll sedan i `_apply_clean_mode()`.
-- Bygga och testa pausa/återuppta-automationerna ovan i din egen instans.
+## Att verifiera på din egen maskin
+
+- Testkör ett rum i taget med `run_block_now` och se att rätt rum städas.
+- Testkör ett pass i läget Mopp och ett i Bägge.
+
+## Utveckling
+
+```sh
+pip install -r requirements_test.txt
+pytest
+```
 
 ## Licens
 

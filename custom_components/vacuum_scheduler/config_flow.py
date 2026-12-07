@@ -10,11 +10,14 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_AWAY_DELAY_MINUTES,
+    CONF_MOP_INTENSITY_ENTITY,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
     CONF_ROOMS_RAW,
+    CONF_SEMESTER_INTERVAL_DAYS,
     CONF_VACUUM_ENTITY,
     DEFAULT_AWAY_DELAY_MINUTES,
+    DEFAULT_SEMESTER_INTERVAL_DAYS,
     DOMAIN,
 )
 
@@ -83,7 +86,7 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
         self._base_data: dict[str, Any] = {}
 
     def _value(self, key: str):
-        return self._entry.options.get(key, self._entry.data.get(key))
+        return (self._entry.options or self._entry.data).get(key)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         errors: dict[str, str] = {}
@@ -97,6 +100,8 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
             suggested_profile=self._value(CONF_PROFILE_ENTITY),
             suggested_presence=self._value(CONF_PRESENCE_ENTITY),
             suggested_away_delay=self._value(CONF_AWAY_DELAY_MINUTES),
+            suggested_semester_interval=self._value(CONF_SEMESTER_INTERVAL_DAYS),
+            suggested_mop_intensity=self._value(CONF_MOP_INTENSITY_ENTITY),
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
@@ -135,16 +140,21 @@ def _base_schema(
     suggested_profile: str | None = None,
     suggested_presence: str | None = None,
     suggested_away_delay: int | None = None,
+    suggested_semester_interval: int | None = None,
+    suggested_mop_intensity: str | None = None,
 ) -> vol.Schema:
     vacuum_kwargs: dict[str, Any] = {}
     profile_kwargs: dict[str, Any] = {}
     presence_kwargs: dict[str, Any] = {}
+    mop_kwargs: dict[str, Any] = {}
     if suggested_vacuum:
         vacuum_kwargs["description"] = {"suggested_value": suggested_vacuum}
     if suggested_profile:
         profile_kwargs["description"] = {"suggested_value": suggested_profile}
     if suggested_presence:
         presence_kwargs["description"] = {"suggested_value": suggested_presence}
+    if suggested_mop_intensity:
+        mop_kwargs["description"] = {"suggested_value": suggested_mop_intensity}
 
     schema: dict = {
         vol.Required(CONF_VACUUM_ENTITY, **vacuum_kwargs): selector.EntitySelector(
@@ -165,6 +175,15 @@ def _base_schema(
         ),
         vol.Optional(CONF_PROFILE_ENTITY, **profile_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="input_boolean")
+        ),
+        vol.Optional(
+            CONF_SEMESTER_INTERVAL_DAYS,
+            default=suggested_semester_interval or DEFAULT_SEMESTER_INTERVAL_DAYS,
+        ): selector.NumberSelector(
+            selector.NumberSelectorConfig(min=1, max=30, step=1, mode=selector.NumberSelectorMode.BOX)
+        ),
+        vol.Optional(CONF_MOP_INTENSITY_ENTITY, **mop_kwargs): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="select")
         ),
     }
     return vol.Schema(schema)

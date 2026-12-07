@@ -11,12 +11,14 @@
           "vacuum_entity": "Vacuum entity",
           "presence_entity": "Presence entity (nobody home = clean)",
           "away_delay_minutes": "Minutes empty before a pass starts",
-          "profile_entity": "Profile switch (optional)"
+          "profile_entity": "Profile switch (optional)",
+          "semester_interval_days": "Days between vacation passes",
+          "mop_intensity_entity": "Mop intensity entity (optional, needed for mopping)"
         }
       },
       "rooms": {
         "title": "Map rooms to segment IDs",
-        "description": "One room per line: segment_id,name. Find segment IDs by running a manual room clean from the Roborock app and checking the vacuum entity's logbook. Build the actual cleaning passes (rooms, cycles, vacuum/mop) afterwards in the Vacuum Scheduler sidebar panel.",
+        "description": "One room per line: segment_id,name. Find segment IDs by running the roborock.get_maps action on the vacuum entity. Build the actual cleaning passes (rooms, cycles, vacuum/mop) afterwards in the Vacuum Scheduler sidebar panel.",
         "data": {
           "rooms_raw": "Rooms"
         }
@@ -35,7 +37,9 @@
           "vacuum_entity": "Vacuum entity",
           "presence_entity": "Presence entity (nobody home = clean)",
           "away_delay_minutes": "Minutes empty before a pass starts",
-          "profile_entity": "Profile switch (optional)"
+          "profile_entity": "Profile switch (optional)",
+          "semester_interval_days": "Days between vacation passes",
+          "mop_intensity_entity": "Mop intensity entity (optional, needed for mopping)"
         }
       },
       "rooms": {
