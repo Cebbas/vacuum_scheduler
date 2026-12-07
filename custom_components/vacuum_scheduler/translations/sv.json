@@ -1,0 +1,53 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Endast en Vacuum Scheduler-integration kan läggas till."
+    },
+    "step": {
+      "user": {
+        "title": "Vacuum Scheduler",
+        "description": "Välj dammsugarentiteten som ska styras, entiteten som visar om ingen är hemma (en zon, person, device_tracker, group, binary_sensor eller input_boolean), hur många minuter huset ska vara tomt innan ett pass startar, samt valfritt en hjälpare (t.ex. input_boolean.semester_lage) som styr vilken profil som är aktiv.",
+        "data": {
+          "vacuum_entity": "Dammsugarentitet",
+          "presence_entity": "Närvaroentitet (ingen hemma = städa)",
+          "away_delay_minutes": "Minuter tomt innan ett pass startar",
+          "profile_entity": "Profilväxlare (valfritt)"
+        }
+      },
+      "rooms": {
+        "title": "Koppla rum till segment-ID:n",
+        "description": "Ett rum per rad: segment_id,namn. Hitta segment-ID:n genom att köra en manuell rumsstädning från Roborock-appen och kolla loggboken för dammsugarentiteten. Bygg själva städpassen (rum, varv, dammsug/mopp) efteråt i Vacuum Scheduler-panelen i sidomenyn.",
+        "data": {
+          "rooms_raw": "Rum"
+        }
+      }
+    },
+    "error": {
+      "no_rooms": "Lägg till minst ett rum."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vacuum Scheduler",
+        "description": "Ändra dammsugarentitet, närvaroentitet, väntetid och profilväxlare.",
+        "data": {
+          "vacuum_entity": "Dammsugarentitet",
+          "presence_entity": "Närvaroentitet (ingen hemma = städa)",
+          "away_delay_minutes": "Minuter tomt innan ett pass startar",
+          "profile_entity": "Profilväxlare (valfritt)"
+        }
+      },
+      "rooms": {
+        "title": "Koppla rum till segment-ID:n",
+        "description": "Ett rum per rad: segment_id,namn.",
+        "data": {
+          "rooms_raw": "Rum"
+        }
+      }
+    },
+    "error": {
+      "no_rooms": "Lägg till minst ett rum."
+    }
+  }
+}

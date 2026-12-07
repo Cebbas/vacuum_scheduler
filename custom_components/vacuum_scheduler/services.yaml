@@ -1,0 +1,36 @@
+set_blocks:
+  name: Set schedule blocks
+  description: Replace all schedule blocks for a given profile (normal/semester).
+  fields:
+    profile:
+      required: true
+      example: "normal"
+      selector:
+        select:
+          options:
+            - normal
+            - semester
+    blocks:
+      required: true
+      description: List of {id, rooms, cycles, mode} objects. mode is one of vacuum/mop/vacuum_mop.
+      example: []
+
+set_rooms:
+  name: Set room mapping
+  description: Replace the segment_id-to-name room mapping.
+  fields:
+    rooms:
+      required: true
+      description: List of {segment_id, name} objects.
+      example: []
+
+run_block_now:
+  name: Run a block now
+  description: Manually trigger a specific schedule block's segment clean immediately.
+  fields:
+    profile:
+      required: true
+      example: "normal"
+    block_id:
+      required: true
+      example: "a1b2c3d4"

@@ -1,0 +1,53 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Only one Vacuum Scheduler integration can be added."
+    },
+    "step": {
+      "user": {
+        "title": "Vacuum Scheduler",
+        "description": "Choose the vacuum entity to control, the entity that tells us nobody's home (a zone, person, device_tracker, group, binary_sensor or input_boolean), how long the house should be empty before a pass starts, and optionally a helper (e.g. input_boolean.semester_lage) that switches the active profile.",
+        "data": {
+          "vacuum_entity": "Vacuum entity",
+          "presence_entity": "Presence entity (nobody home = clean)",
+          "away_delay_minutes": "Minutes empty before a pass starts",
+          "profile_entity": "Profile switch (optional)"
+        }
+      },
+      "rooms": {
+        "title": "Map rooms to segment IDs",
+        "description": "One room per line: segment_id,name. Find segment IDs by running a manual room clean from the Roborock app and checking the vacuum entity's logbook. Build the actual cleaning passes (rooms, cycles, vacuum/mop) afterwards in the Vacuum Scheduler sidebar panel.",
+        "data": {
+          "rooms_raw": "Rooms"
+        }
+      }
+    },
+    "error": {
+      "no_rooms": "Add at least one room."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Vacuum Scheduler",
+        "description": "Update vacuum entity, presence entity, away delay and profile switch.",
+        "data": {
+          "vacuum_entity": "Vacuum entity",
+          "presence_entity": "Presence entity (nobody home = clean)",
+          "away_delay_minutes": "Minutes empty before a pass starts",
+          "profile_entity": "Profile switch (optional)"
+        }
+      },
+      "rooms": {
+        "title": "Map rooms to segment IDs",
+        "description": "One room per line: segment_id,name.",
+        "data": {
+          "rooms_raw": "Rooms"
+        }
+      }
+    },
+    "error": {
+      "no_rooms": "Add at least one room."
+    }
+  }
+}
