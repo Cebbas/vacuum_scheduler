@@ -17,8 +17,14 @@ dammsug/mopp-läge du valt. Byggd i två delar:
 
 ## Installation
 
-1. Kopiera `custom_components/vacuum_scheduler/` till
-   `<config>/custom_components/vacuum_scheduler/`.
+Kräver Home Assistant 2024.7 eller senare.
+
+1. Installera filerna på ett av två sätt:
+   - **Via HACS:** öppna HACS → menyn med tre punkter → **Anpassade
+     repositories**. Lägg till `https://github.com/Cebbas/vacuum_scheduler`
+     med typen **Integration**, sök sedan upp Vacuum Scheduler och ladda ner.
+   - **Manuellt:** kopiera `custom_components/vacuum_scheduler/` till
+     `<config>/custom_components/vacuum_scheduler/`.
 2. Starta om Home Assistant.
 3. **Inställningar → Enheter & tjänster → Lägg till integration → Vacuum
    Scheduler.**
@@ -167,3 +173,7 @@ data:
   (Utvecklarverktyg → Tjänster, sök på din `vacuum.*`-entitet) för att hitta
   rätt anrop, fyll sedan i `_apply_clean_mode()`.
 - Bygga och testa pausa/återuppta-automationerna ovan i din egen instans.
+
+## Licens
+
+[MIT](LICENSE)
