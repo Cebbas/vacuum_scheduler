@@ -31,6 +31,7 @@ const DEFAULT_CONFIG = {
   status_entity: "sensor.vacuum_scheduler_status",
 };
 
+const MIN_ZONE_MM = 300;
 const MIN_CYCLES = 1;
 const MAX_CYCLES = 3;
 
@@ -41,6 +42,37 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]
   );
+
+// Robot coordinates <-> pixels in the map image, from the map's three calibration points.
+const projection = (map) => {
+  const [o, a, b] = map.calibration;
+  const dx = a.vacuum.x - o.vacuum.x;
+  const dy = b.vacuum.y - o.vacuum.y;
+  const m = [(a.map.x - o.map.x) / dx, (b.map.x - o.map.x) / dy, (a.map.y - o.map.y) / dx, (b.map.y - o.map.y) / dy];
+  const det = m[0] * m[3] - m[1] * m[2];
+  return {
+    toPixel: (x, y) => {
+      const [u, v] = [x - o.vacuum.x, y - o.vacuum.y];
+      return [o.map.x + m[0] * u + m[1] * v, o.map.y + m[2] * u + m[3] * v];
+    },
+    toRobot: (px, py) => {
+      const [u, v] = [px - o.map.x, py - o.map.y];
+      return [o.vacuum.x + (m[3] * u - m[1] * v) / det, o.vacuum.y + (m[0] * v - m[2] * u) / det];
+    },
+  };
+};
+
+// Two opposite corners in robot coordinates -> [left, top, right, bottom] in pixels.
+const toPixelBox = (map, [x1, y1, x2, y2]) => {
+  const { toPixel } = projection(map);
+  const [a, b] = [toPixel(x1, y1), toPixel(x2, y2)];
+  return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+};
+
+const sizeText = ([x1, y1, x2, y2]) =>
+  `${[x2 - x1, y2 - y1]
+    .map((mm) => (Math.abs(mm) / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 }))
+    .join(" × ")} m`;
 
 const STYLE = `
   :host { display: block; color: var(--primary-text-color); font-family: var(--ha-font-family-body, Roboto, sans-serif);
@@ -96,6 +128,14 @@ const STYLE = `
   .form:first-child { border-top: none; }
   .form p { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0 0 14px; }
   .field { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--primary-background-color); font-size: 16px; }
+  .map { display: block; width: 100%; max-height: 70vh; border-radius: 10px; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; margin: 12px 0 8px; }
+  .map image { image-rendering: pixelated; }
+  .map text { fill: #fff; stroke: #0009; paint-order: stroke; text-anchor: middle; dominant-baseline: middle; font-weight: 500; pointer-events: none; }
+  .map .other { fill: #fff3; stroke: #fff; stroke-dasharray: 10 8; pointer-events: none; }
+  .map .draft { fill: #ffd60059; stroke: #ffd600; cursor: move; }
+  .map .handle { fill: #ffd600; stroke: #000; pointer-events: none; }
+  .map .grip { fill: transparent; cursor: pointer; }
+  .size { font-size: 14px; color: var(--muted); min-height: 20px; }
   .corner { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
   .error { color: var(--error-color); font-size: 14px; margin-top: 12px; }
   @media (max-width: 420px) { .corner { grid-template-columns: 1fr 1fr; } .corner .btn { grid-column: 1 / -1; } }
@@ -116,7 +156,13 @@ class VacuumSchedulerCard extends HTMLElement {
     this._rooms = [];
     this._zones = [];
     this._saving = 0;
+    this._maps = null; // null until loaded, [] if the vacuum has none we can read
+    this._drag = null;
     this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("pointerdown", (e) => this._dragStart(e));
+    this.shadowRoot.addEventListener("pointermove", (e) => this._dragMove(e));
+    this.shadowRoot.addEventListener("pointerup", () => this._dragEnd());
+    this.shadowRoot.addEventListener("pointercancel", () => this._dragEnd());
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
   }
 
@@ -273,16 +319,22 @@ class VacuumSchedulerCard extends HTMLElement {
       case "zone-new":
         this._draft = { id: uid(), name: "", coords: ["", "", "", ""] };
         this._error = "";
+        this._loadMaps();
         break;
       case "zone-edit": {
         const zone = this._zones.find((z) => z.id === id);
         this._draft = { ...zone, coords: [...zone.coords], existing: true };
         this._error = "";
+        this._loadMaps();
         break;
       }
       case "zone-cancel":
         this._draft = null;
         this._error = "";
+        break;
+      case "zone-map":
+        if (this._draft.map === Number(id)) return;
+        Object.assign(this._draft, { map: Number(id), coords: ["", "", "", ""] });
         break;
       case "zone-position":
         await this._fetchCorner(Number(id));
@@ -297,6 +349,133 @@ class VacuumSchedulerCard extends HTMLElement {
         break;
     }
     this._render();
+  }
+
+  async _loadMaps() {
+    this._maps = null;
+    let maps = [];
+    try {
+      maps = (await this._hass.callWS({ type: "vacuum_scheduler/maps" })).maps;
+    } catch (err) {
+      // Not fatal: the form falls back to entering corners.
+    }
+    this._maps = maps;
+    if (this._draft && this._draft.map == null && maps.length)
+      this._draft.map = (maps.find((m) => m.current) || maps[0]).flag;
+    this._render();
+  }
+
+  _draftMap() {
+    return this._maps?.find((m) => m.flag === this._draft?.map);
+  }
+
+  _draftBox() {
+    const hasBox = this._draft.coords.every((c) => c !== "");
+    return hasBox ? toPixelBox(this._draftMap(), this._draft.coords.map(Number)) : null;
+  }
+
+  _pointer(e) {
+    const svg = this.shadowRoot.querySelector(".map");
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    const map = this._draftMap();
+    return [Math.min(map.width, Math.max(0, x)), Math.min(map.height, Math.max(0, y))];
+  }
+
+  _dragStart(e) {
+    const svg = e.target.closest?.(".map");
+    if (!svg || this._drag) return;
+    e.preventDefault();
+    svg.setPointerCapture(e.pointerId);
+    const start = this._pointer(e);
+    const box = this._draftBox();
+    const grip = e.target.dataset.grip;
+    this._drag = { start, box, before: [...this._draft.coords], mode: e.target.classList.contains("draft") ? "move" : "new" };
+    if (grip) {
+      // Resizing is drawing a new box from the opposite corner.
+      const [left, top, right, bottom] = box;
+      this._drag.mode = "resize";
+      this._drag.start = [grip.includes("l") ? right : left, grip.includes("t") ? bottom : top];
+    }
+  }
+
+  _dragMove(e) {
+    if (!this._drag) return;
+    const { start, box, mode } = this._drag;
+    const map = this._draftMap();
+    const at = this._pointer(e);
+    let next = [...start, ...at];
+    if (mode === "move") {
+      const dx = Math.min(map.width - box[2], Math.max(-box[0], at[0] - start[0]));
+      const dy = Math.min(map.height - box[3], Math.max(-box[1], at[1] - start[1]));
+      next = [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy];
+    }
+    const { toRobot } = projection(map);
+    this._draft.coords = [...toRobot(next[0], next[1]), ...toRobot(next[2], next[3])].map(Math.round);
+    // Only redraw the box: replacing the svg would end the drag.
+    this.shadowRoot.querySelector(".map .box-layer").innerHTML = this._renderDraftBox();
+    this.shadowRoot.querySelector(".size").textContent = sizeText(this._draft.coords);
+  }
+
+  _dragEnd() {
+    if (!this._drag) return;
+    const { before } = this._drag;
+    this._drag = null;
+    const [x1, y1, x2, y2] = this._draft.coords;
+    // A tap, not a drag.
+    if (Math.abs(x2 - x1) < MIN_ZONE_MM || Math.abs(y2 - y1) < MIN_ZONE_MM) this._draft.coords = before;
+    this._error = "";
+    this._render();
+  }
+
+  _mapView(map) {
+    // The image has a wide empty border; show the rooms with some margin.
+    const boxes = map.rooms.map((room) => toPixelBox(map, room.box));
+    if (!boxes.length) return [0, 0, map.width, map.height];
+    const margin = 40;
+    const left = Math.max(0, Math.min(...boxes.map((b) => b[0])) - margin);
+    const top = Math.max(0, Math.min(...boxes.map((b) => b[1])) - margin);
+    const right = Math.min(map.width, Math.max(...boxes.map((b) => b[2])) + margin);
+    const bottom = Math.min(map.height, Math.max(...boxes.map((b) => b[3])) + margin);
+    return [left, top, right - left, bottom - top];
+  }
+
+  _renderDraftBox() {
+    const box = this._draftBox();
+    if (!box) return "";
+    const [left, top, right, bottom] = box;
+    const unit = this._mapView(this._draftMap())[2] / 100;
+    const grips = { tl: [left, top], tr: [right, top], bl: [left, bottom], br: [right, bottom] };
+    return `
+      <rect class="draft" x="${left}" y="${top}" width="${right - left}" height="${bottom - top}" stroke-width="${unit / 2}"></rect>
+      ${Object.entries(grips)
+        .map(
+          ([key, [x, y]]) => `<circle class="handle" cx="${x}" cy="${y}" r="${unit * 1.5}" stroke-width="${unit / 5}"></circle>
+          <circle class="grip" data-grip="${key}" cx="${x}" cy="${y}" r="${unit * 4}"></circle>`
+        )
+        .join("")}`;
+  }
+
+  _renderMap(map) {
+    const view = this._mapView(map);
+    const unit = view[2] / 100;
+    const label = (text, [left, top, right, bottom]) =>
+      `<text x="${(left + right) / 2}" y="${(top + bottom) / 2}" font-size="${unit * 3.2}" stroke-width="${unit * 0.7}">${esc(text)}</text>`;
+    return `
+      <svg class="map" viewBox="${view.join(" ")}" role="img" aria-label="Karta över ${esc(map.name)}">
+        <image href="data:image/png;base64,${map.image}" width="${map.width}" height="${map.height}"></image>
+        ${map.rooms
+          .filter((room) => room.name)
+          .map((room) => label(room.name, toPixelBox(map, room.box)))
+          .join("")}
+        ${this._zones
+          .filter((z) => z.map === map.flag && z.id !== this._draft.id)
+          .map((z) => {
+            const box = toPixelBox(map, z.coords);
+            return `<rect class="other" x="${box[0]}" y="${box[1]}" width="${box[2] - box[0]}" height="${box[3] - box[1]}" stroke-width="${unit / 3}"></rect>${label(z.name, box)}`;
+          })
+          .join("")}
+        <g class="box-layer">${this._renderDraftBox()}</g>
+      </svg>`;
   }
 
   async _fetchCorner(index) {
@@ -323,13 +502,17 @@ class VacuumSchedulerCard extends HTMLElement {
 
   async _saveZone() {
     const { id, name, coords } = this._draft;
+    const map = this._draftMap();
     const numbers = coords.map((c) => (String(c).trim() === "" ? NaN : Number(c)));
     if (!name.trim()) this._error = "Ge zonen ett namn.";
-    else if (!numbers.every(Number.isInteger)) this._error = "Fyll i båda hörnen med heltal.";
+    else if (!numbers.every(Number.isInteger))
+      this._error = map ? "Rita zonen på kartan." : "Fyll i båda hörnen med heltal.";
     else if (numbers[0] === numbers[2] || numbers[1] === numbers[3])
       this._error = "Hörnen måste ligga snett emot varandra.";
     else {
       const zone = { id, name: name.trim(), coords: numbers };
+      if (this._draft.map != null) zone.map = this._draft.map;
+      if (map || this._draft.map_name) zone.map_name = map?.name || this._draft.map_name;
       const zones = this._zones.some((z) => z.id === id)
         ? this._zones.map((z) => (z.id === id ? zone : z))
         : [...this._zones, zone];
@@ -361,6 +544,12 @@ class VacuumSchedulerCard extends HTMLElement {
   }
 
   _lastRun(block) {
+    const left = this._status().remaining?.[block.id];
+    if (left?.length) {
+      const zones = left.filter((k) => k.startsWith("zone:")).map((k) => k.slice(5));
+      const rooms = left.filter((k) => !k.startsWith("zone:"));
+      return `Fortsätter med ${this._blockName({ rooms, zones })}`;
+    }
     const day = this._status().last_run?.[block.id];
     if (!day) return "";
     const days = Math.round((new Date(new Date().toDateString()) - new Date(`${day}T00:00`)) / 864e5);
@@ -446,12 +635,36 @@ class VacuumSchedulerCard extends HTMLElement {
         <input class="field" inputmode="numeric" placeholder="Y" aria-label="${label}, Y" data-coord="${i + 1}" value="${esc(coords[i + 1])}">
         <button class="btn" data-action="zone-position" data-id="${i}"><ha-icon icon="mdi:crosshairs-gps"></ha-icon>Hämta</button>
       </div>`;
+    const map = this._draftMap();
+    const nameField = `<input class="field" data-field="name" placeholder="Namn, t.ex. Under matbordet" aria-label="Zonens namn" value="${esc(name)}">`;
+    let area;
+    if (this._maps === null) area = `${nameField}<p style="margin:14px 0">Hämtar kartan …</p>`;
+    else if (map)
+      area = `
+        <p>Dra med fingret eller musen över kartan för att rita zonen. Flytta den genom att dra i rutan och ändra storlek i hörnen.</p>
+        ${nameField}
+        ${
+          this._maps.length > 1
+            ? `<div class="chips" style="margin-top:12px">${this._maps
+                .map(
+                  (m) =>
+                    `<button class="chip ${m === map ? "selected" : ""}" data-action="zone-map" data-id="${m.flag}" aria-pressed="${m === map}">${esc(m.name)}</button>`
+                )
+                .join("")}</div>`
+            : ""
+        }
+        ${this._renderMap(map)}
+        <div class="size">${coords.every((c) => c !== "") ? sizeText(coords) : ""}</div>
+        ${map.current ? "" : `<p style="margin:8px 0 0">Zonen städas bara när dammsugaren står på ${esc(map.name)}.</p>`}`;
+    else
+      area = `
+        <p>Kartan gick inte att hämta. Skicka dammsugaren till ett hörn av zonen från Roborock-appen och tryck Hämta. Gör sedan likadant i hörnet snett emot.</p>
+        ${nameField}
+        ${corner("Första hörnet", 0)}
+        ${corner("Motsatta hörnet", 2)}`;
     return `
       <div class="form">
-        <p>Skicka dammsugaren till ett hörn av zonen från Roborock-appen och tryck Hämta. Gör sedan likadant i hörnet snett emot.</p>
-        <input class="field" data-field="name" placeholder="Namn, t.ex. Under matbordet" aria-label="Zonens namn" value="${esc(name)}">
-        ${corner("Första hörnet", 0)}
-        ${corner("Motsatta hörnet", 2)}
+        ${area}
         ${this._error ? `<div class="error" role="alert">${esc(this._error)}</div>` : ""}
         <div class="actions">
           ${existing ? `<button class="btn danger" data-action="zone-delete" data-id="${esc(id)}">Ta bort</button>` : "<span></span>"}
@@ -471,12 +684,10 @@ class VacuumSchedulerCard extends HTMLElement {
           ${this._zones
             .filter((z) => z.id !== this._draft?.id)
             .map((z) => {
-              const [x1, y1, x2, y2] = z.coords;
-              const size = [x2 - x1, y2 - y1].map((mm) => (Math.abs(mm) / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 }));
               return `
             <button class="line" data-action="zone-edit" data-id="${esc(z.id)}">
               <ha-icon icon="mdi:vector-square"></ha-icon>
-              <div class="grow"><div class="title">${esc(z.name)}</div><div class="sub">${size.join(" × ")} m</div></div>
+              <div class="grow"><div class="title">${esc(z.name)}</div><div class="sub">${esc([sizeText(z.coords), z.map_name].filter(Boolean).join(" · "))}</div></div>
               <ha-icon icon="mdi:pencil-outline"></ha-icon>
             </button>`;
             })
@@ -489,7 +700,7 @@ class VacuumSchedulerCard extends HTMLElement {
   }
 
   _render() {
-    if (!this._hass) return;
+    if (!this._hass || this._drag) return;
     const tab = this._tab();
     const blocks = this._blocks[tab];
     const activeProfile = this._status().active_profile;

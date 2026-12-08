@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import _active_profile, _entry_value, _held_by
+from . import _active_profile, _entry_value, _held_by, remaining_jobs
 from .const import CONF_VACUUM_ENTITY, DOMAIN, EVENT_SCHEDULE_UPDATED
 
 
@@ -100,5 +100,6 @@ class VacuumSchedulerStatusSensor(SensorEntity):
             "held_by": _held_by(self.hass, self._entry),
             "current_block": self._data["current_block"],
             "next_run": next_run.isoformat() if next_run else None,
+            "remaining": remaining_jobs(self._data["store"]),
             "last_run": dict(self._data["store"].data["run_state"]["last_run"]),
         }

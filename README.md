@@ -67,39 +67,20 @@ Kräver Home Assistant 2024.7 eller senare.
    `type: custom:vacuum-scheduler-card` som tidigare — men resursen behöver
    inte registreras manuellt, integrationen sköter det.
 
-## Vad integrationen gör – och inte gör
+## Vad integrationen gör
 
 Den **bygger och sparar pass, och kör dem ett i taget när huset varit tomt
-tillräckligt länge**. Den pausar inte dammsugaren när du kommer hem, men den
-startar inga nya varv eller pass så länge någon är hemma. Vill du att den ska
-avbryta och åka hem till dockan lägger du till en vanlig automation:
+tillräckligt länge**. Kommer någon hem mitt i ett pass avbryts städningen och
+dammsugaren åker till dockan. Nästa gång huset varit tomt fortsätter passet där
+det var: färdiga rum och varv hoppas över, och rummet som avbröts görs om. Det
+gäller även om ni inte går förrän nästa dag. Pass som du startat själv avbryts
+inte.
 
-```yaml
-automation:
-  - alias: "Dammsugare - avbryt vid hemkomst"
-    trigger:
-      - trigger: numeric_state
-        entity_id: zone.home
-        above: 0
-    condition:
-      - condition: state
-        entity_id: vacuum.din_dammsugare
-        state: cleaning
-    action:
-      - action: vacuum.pause
-        target:
-          entity_id: vacuum.din_dammsugare
-      - delay: "00:01:30"
-      - action: vacuum.return_to_base
-        target:
-          entity_id: vacuum.din_dammsugare
-```
+Vill du att dammsugaren ska köra klart det pågående varvet i stället stänger du
+av **Avbryt och åk till dockan när någon kommer hem** under Konfigurera.
 
-Någon automation för att återuppta behövs inte: ett avbrutet pass räknas inte
-som klart, utan körs om från början nästa gång huset varit tomt. **Har du en
-äldre "återuppta vid ny frånvaro"-automation bör du ta bort den**, annars städas
-rummen två gånger. Pausen i automationen ovan är viktig: det är den som visar
-att städningen avbröts och inte blev klar.
+Egna automationer som pausar eller återupptar dammsugaren vid hemkomst behövs
+inte. **Ta bort dem om du har några**, annars kan de krocka med schemat.
 
 ## Pausa schemat när någon är hemma
 
@@ -112,23 +93,27 @@ och andra utan spårad mobil använder du vanliga hjälpare:
 2. Välj den under **Konfigurera** på Vacuum Scheduler, i fältet **Städa inte när
    någon av dessa är på**. Du kan välja flera.
 
-Så länge någon av dem är på startar inga pass, och ett varv som redan pågår körs
-klart. När alla är av räknas väntetiden om från början. Går en hjälpare inte att
-läsa av, till exempel för att den tagits bort, pausas schemat också. Panelen
-visar vad som pausar.
+Så länge någon av dem är på startar inga pass. Slås en på mitt i ett pass avbryts
+det, precis som när någon kommer hem. När alla är av räknas väntetiden om från
+början. Går en hjälpare inte att läsa av, till exempel för att den tagits bort,
+pausas schemat också. Panelen visar vad som pausar.
 
 ## Zoner
 
 En zon är en rektangel på kartan, till exempel under matbordet:
 
 1. Tryck **Ny zon** i panelen och ge den ett namn.
-2. Skicka dammsugaren till ett hörn från Roborock-appen och tryck **Hämta**.
-3. Gör likadant i hörnet snett emot och spara. Koordinaterna går också att
-   skriva in för hand.
+2. Välj våning om dammsugaren har flera kartor.
+3. Dra över kartan för att rita zonen. Flytta den genom att dra i rutan, och
+   ändra storlek i hörnen. Spara.
 
 Zonen går sedan att välja i passen, ensam eller ihop med rum. Rummen städas
-först och zonerna därefter. Görs kartan om i Roborock-appen behöver zonerna
-mätas in på nytt.
+först och zonerna därefter. En zon på en annan våning än den dammsugaren står på
+hoppas över. Görs kartan om i Roborock-appen behöver zonerna ritas på nytt.
+
+Kartorna hämtas från Home Assistants Roborock-integration. Går de inte att hämta
+för din modell anger du i stället två motstående hörn, som kan läsas av från
+dammsugarens position.
 
 ## Testa ett pass direkt
 
@@ -148,14 +133,16 @@ data:
 
 ## Så fungerar passen
 
-- **Ett i taget** – nästa varv eller pass startar först när dammsugaren stått
-  i dockan i 5 minuter. Korta dockningar för mopptvätt eller tömning räknas
-  alltså inte som klart. Måste den ladda mitt i ett pass tolkas det däremot som
-  att passet är klart.
+- **Ett rum i taget** – varje rum, zon och varv körs för sig, så att det går att
+  fortsätta efter ett avbrott. Nästa startar först när dammsugaren stått i dockan
+  i 5 minuter. Korta dockningar för mopptvätt eller tömning räknas alltså inte
+  som klart. Måste den ladda mitt i ett rum tolkas det däremot som att rummet är
+  klart.
 - **En gång per dag** – varje pass körs högst en gång per dag, och ett rum som
   redan städats under dagen hoppas över i senare pass.
-- **Avbrutna pass** – pausas städningen utan att återupptas, eller går
-  dammsugaren i fel, körs passet om nästa gång huset blir tomt.
+- **Avbrutna pass** – fortsätter med det som är kvar nästa gång huset är tomt.
+  Är det en ny dag görs resten från igår först, och sedan dagens pass för de rum
+  som inte redan städats under dagen. Panelen visar vad som är kvar.
 - **Semester** – semesterpass körs med det intervall du valt. Är huset tomt
   flera dagar i rad startar de klockan 10.
 - **Upptagen dammsugare** – städar den redan eller är otillgänglig görs ett

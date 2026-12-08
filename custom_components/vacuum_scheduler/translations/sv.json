@@ -15,7 +15,8 @@
           "semester_interval_days": "Dagar mellan semesterpass",
           "mop_intensity_entity": "Entitet för moppintensitet (valfritt, bara om städläge saknas)",
           "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
-          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)"
+          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)",
+          "stop_when_home": "Avbryt och åk till dockan när någon kommer hem"
         }
       },
       "rooms": {
@@ -43,7 +44,8 @@
           "semester_interval_days": "Dagar mellan semesterpass",
           "mop_intensity_entity": "Entitet för moppintensitet (valfritt, bara om städläge saknas)",
           "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
-          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)"
+          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)",
+          "stop_when_home": "Avbryt och åk till dockan när någon kommer hem"
         }
       },
       "rooms": {

@@ -10,6 +10,7 @@ CONF_ROOMS_RAW = "rooms_raw"  # textarea: "segment_id,name" per line
 CONF_PRESENCE_ENTITY = "presence_entity"  # zone/person/device_tracker - drives triggering
 CONF_AWAY_DELAY_MINUTES = "away_delay_minutes"
 CONF_HOLD_ENTITIES = "hold_entities"  # helpers that stop all passes while on, e.g. guests
+CONF_STOP_WHEN_HOME = "stop_when_home"
 CONF_SEMESTER_INTERVAL_DAYS = "semester_interval_days"
 CONF_CLEAN_MODE_ENTITY = "clean_mode_entity"  # Roborock's "Cleaning mode" select
 CONF_MOP_INTENSITY_ENTITY = "mop_intensity_entity"  # Roborock's "Mop intensity" select
@@ -17,6 +18,7 @@ CONF_MOP_INTENSITY_ENTITY = "mop_intensity_entity"  # Roborock's "Mop intensity"
 DEFAULT_PROFILES = ["normal", "semester"]
 DEFAULT_AWAY_DELAY_MINUTES = 10
 DEFAULT_SEMESTER_INTERVAL_DAYS = 1
+DEFAULT_STOP_WHEN_HOME = True
 
 EVENT_SCHEDULE_UPDATED = "vacuum_scheduler_schedule_updated"
 

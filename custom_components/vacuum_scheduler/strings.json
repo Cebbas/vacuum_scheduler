@@ -15,7 +15,8 @@
           "semester_interval_days": "Days between vacation passes",
           "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
           "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
-          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)"
+          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)",
+          "stop_when_home": "Stop and return to the dock when someone comes home"
         }
       },
       "rooms": {
@@ -43,7 +44,8 @@
           "semester_interval_days": "Days between vacation passes",
           "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
           "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
-          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)"
+          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)",
+          "stop_when_home": "Stop and return to the dock when someone comes home"
         }
       },
       "rooms": {

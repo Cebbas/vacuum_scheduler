@@ -30,7 +30,7 @@ set_zones:
   fields:
     zones:
       required: true
-      description: List of {id, name, coords} objects, where coords is [x1, y1, x2, y2].
+      description: List of {id, name, coords, map} objects, where coords is [x1, y1, x2, y2] and map is the optional map number (floor).
       example: '[{"id": "a1b2", "name": "Under the table", "coords": [24000, 25000, 26000, 27000]}]'
       selector:
         object:

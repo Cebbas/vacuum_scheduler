@@ -121,6 +121,67 @@ async def test_passes_run_one_after_another(hass, start, sent):
     assert set(run_state(hass, entry)["last_run"]) == {"a", "b"}
 
 
+async def clean(hass):
+    """Let the robot finish the job it was just given."""
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+
+
+async def interrupt(hass):
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "1")
+    await robot(hass, "paused", "returning", "docked")
+    await tick(0.1)
+
+
+async def test_interrupted_pass_continues_where_it_was(hass, start, sent):
+    entry = await start([block("a", ["16", "17"], cycles=2)])
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[16], [16], [17], [17]]
+    await interrupt(hass)
+    status = hass.states.get("sensor.vacuum_scheduler_status")
+    assert status.attributes["remaining"] == {"a": ["17"]}
+
+    # Progress survives a restart, and only the last cycle is left.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    sent.clear()
+    await leave(hass)
+    await clean(hass)
+    assert segments(sent) == [[17]]
+    assert run_state(hass, entry)["progress"] == {}
+    assert run_state(hass, entry)["last_run"] == {"a": run_state(hass, entry)["date"]}
+
+
+async def test_leftovers_from_yesterday_run_before_todays_pass(hass, start, sent):
+    entry = await start([block("x", ["17"]), block("a", ["16", "17"])])
+    state = run_state(hass, entry)
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    state["progress"]["a"] = {"started": yesterday, "done": {"16": 1}}
+    await leave(hass)
+    await clean(hass)  # 17, left from yesterday
+    await clean(hass)  # 16, today's pass; 17 is already done today
+    assert segments(sent) == [[17], [16]]
+    assert run_state(hass, entry)["last_run"] == {"x": state["date"], "a": state["date"]}
+    assert run_state(hass, entry)["progress"] == {}
+
+
+async def test_manual_run_leaves_progress_alone(hass, start, sent):
+    entry = await start([block("a", ["16", "17"])])
+    saved = {"started": run_state(hass, entry)["date"], "done": {"16": 1}}
+    run_state(hass, entry)["progress"]["a"] = saved
+    await hass.services.async_call(
+        DOMAIN, "run_block_now", {"profile": "normal", "block_id": "a"}, blocking=True
+    )
+    await tick()
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[16], [17]]
+    assert run_state(hass, entry)["progress"] == {"a": {"started": saved["started"], "done": {"16": 1}}}
+
+
 async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
     await start([block("a", ["16"], cycles=2)])
     await leave(hass)
@@ -134,7 +195,7 @@ async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
 
 @pytest.mark.parametrize("stop", ["paused", "error"])
 async def test_interrupted_pass_stops_and_runs_next_time(hass, start, sent, stop):
-    entry = await start([block("a", ["16"], cycles=2), block("b", ["17"])])
+    entry = await start([block("a", ["16"], cycles=2), block("b", ["17"])], stop_when_home=False)
     await leave(hass)
     await robot(hass, "cleaning")
     hass.states.async_set(HOME, "1")
@@ -149,7 +210,7 @@ async def test_interrupted_pass_stops_and_runs_next_time(hass, start, sent, stop
 
 
 async def test_no_new_cycle_when_someone_is_home(hass, start, sent):
-    await start([block("a", ["16"], cycles=2)])
+    await start([block("a", ["16"], cycles=2)], stop_when_home=False)
     await leave(hass)
     await robot(hass, "cleaning")
     hass.states.async_set(HOME, "1")
@@ -370,7 +431,7 @@ async def test_all_helpers_must_be_off(hass, start, sent, helpers):
 
 
 async def test_helper_cancels_countdown_and_next_cycle(hass, start, sent, helpers):
-    await start([block("a", ["16"], cycles=2)], **HOLD)
+    await start([block("a", ["16"], cycles=2)], stop_when_home=False, **HOLD)
     hass.states.async_set(HOME, "0")
     await tick()
     await set_helper(hass, KIDS, "on")
@@ -395,3 +456,79 @@ async def test_helper_already_on_at_startup(hass, start, sent, helpers):
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
     await tick()
     assert len(sent) == 0
+
+
+@pytest.fixture
+def stops(hass):
+    calls = []
+    for service in ("stop", "return_to_base"):
+        hass.services.async_register("vacuum", service, lambda call: calls.append(call.service))
+    return calls
+
+
+@pytest.mark.parametrize("trigger", [(HOME, "1"), (KIDS, "on")])
+@pytest.mark.parametrize("vacuum_state", ["cleaning", "docked"])
+async def test_coming_home_sends_vacuum_to_dock(hass, start, sent, stops, helpers, trigger, vacuum_state):
+    entry = await start([block("a", ["16"], cycles=2), block("b", ["17"])], **HOLD)
+    await leave(hass)
+    await robot(hass, "cleaning")
+    if vacuum_state == "docked":  # in to wash the mop
+        await robot(hass, "returning", "docked")
+    hass.states.async_set(*trigger)
+    await tick()
+    assert stops == ["stop", "return_to_base"]
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 1
+    assert run_state(hass, entry)["last_run"] == {}
+    assert run_state(hass, entry)["cleaned_rooms"] == []
+    assert hass.states.get("sensor.vacuum_scheduler_status").attributes["current_block"] is None
+
+    # Empty again: the aborted room is cleaned again.
+    hass.states.async_set(KIDS, "off")
+    await leave(hass)
+    assert segments(sent) == [[16], [16]]
+
+
+async def test_tracker_dropout_does_not_stop_vacuum(hass, start, sent, stops):
+    await start([block("a", ["16"])])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "unavailable")
+    await tick()
+    assert stops == []
+
+
+async def test_coming_home_leaves_manual_pass_alone(hass, start, sent, stops):
+    await start([block("a", ["16"])])
+    hass.states.async_set(HOME, "0")
+    await tick()
+    await hass.services.async_call(
+        DOMAIN, "run_block_now", {"profile": "normal", "block_id": "a"}, blocking=True
+    )
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "1")
+    await tick()
+    assert stops == []
+
+
+async def test_coming_home_without_a_pass_does_nothing(hass, start, stops):
+    await start([block("a", ["16"])])
+    hass.states.async_set(HOME, "0")
+    await tick()
+    await robot(hass, "cleaning")  # started from the Roborock app
+    hass.states.async_set(HOME, "1")
+    await tick()
+    assert stops == []
+
+
+async def test_zone_on_another_floor_is_skipped(hass, start, sent):
+    entry = await start([{**block("a", []), "zones": ["z1", "z2"]}])
+    zones = [{**ZONE, "map": 1, "map_name": "Uppe"}, {**ZONE, "id": "z2", "map": 0}]
+    await hass.services.async_call(DOMAIN, "set_zones", {"zones": zones}, blocking=True)
+    with patch.object(vs, "get_current_map", return_value=0):
+        await leave(hass)
+        await clean(hass)
+    assert len(sent) == 1
+    assert run_state(hass, entry)["cleaned_rooms"] == ["zone:z2"]
+    assert "a" in run_state(hass, entry)["last_run"]

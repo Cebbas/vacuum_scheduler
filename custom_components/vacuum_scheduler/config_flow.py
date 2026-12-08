@@ -17,9 +17,11 @@ from .const import (
     CONF_PROFILE_ENTITY,
     CONF_ROOMS_RAW,
     CONF_SEMESTER_INTERVAL_DAYS,
+    CONF_STOP_WHEN_HOME,
     CONF_VACUUM_ENTITY,
     DEFAULT_AWAY_DELAY_MINUTES,
     DEFAULT_SEMESTER_INTERVAL_DAYS,
+    DEFAULT_STOP_WHEN_HOME,
     DOMAIN,
 )
 
@@ -106,6 +108,7 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
             suggested_mop_intensity=self._value(CONF_MOP_INTENSITY_ENTITY),
             suggested_hold=self._value(CONF_HOLD_ENTITIES),
             suggested_clean_mode=self._value(CONF_CLEAN_MODE_ENTITY),
+            suggested_stop_when_home=self._value(CONF_STOP_WHEN_HOME),
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
@@ -148,6 +151,7 @@ def _base_schema(
     suggested_mop_intensity: str | None = None,
     suggested_hold: list[str] | None = None,
     suggested_clean_mode: str | None = None,
+    suggested_stop_when_home: bool | None = None,
 ) -> vol.Schema:
     vacuum_kwargs: dict[str, Any] = {}
     profile_kwargs: dict[str, Any] = {}
@@ -185,6 +189,10 @@ def _base_schema(
         ): selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, max=120, step=1, mode=selector.NumberSelectorMode.BOX)
         ),
+        vol.Optional(
+            CONF_STOP_WHEN_HOME,
+            default=DEFAULT_STOP_WHEN_HOME if suggested_stop_when_home is None else suggested_stop_when_home,
+        ): selector.BooleanSelector(),
         vol.Optional(CONF_HOLD_ENTITIES, **hold_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain=["input_boolean", "binary_sensor", "switch"], multiple=True)
         ),
