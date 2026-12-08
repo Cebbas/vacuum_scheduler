@@ -12,7 +12,7 @@ set_blocks:
             - semester
     blocks:
       required: true
-      description: List of {id, rooms, zones, cycles, mode} objects. mode is one of vacuum/mop/vacuum_mop.
+      description: List of {id, rooms, zones, cycles, mode, first, restart_after} objects. mode is one of vacuum/mop/vacuum_mop. first lists rooms (segment id) and zones ("zone:" + id) to clean first every day. restart_after is the number of days without cleaning before the pass starts over, 0 for never.
       example: []
 
 set_rooms:
@@ -23,6 +23,22 @@ set_rooms:
       required: true
       description: List of {segment_id, name} objects.
       example: []
+
+set_room_paused:
+  name: Turn a room off or on
+  description: Leave a room out of all passes until it's turned on again.
+  fields:
+    room:
+      required: true
+      description: The room's segment ID.
+      example: "16"
+      selector:
+        text:
+    paused:
+      required: true
+      description: On leaves the room out, off cleans it again.
+      selector:
+        boolean:
 
 set_zones:
   name: Set zones

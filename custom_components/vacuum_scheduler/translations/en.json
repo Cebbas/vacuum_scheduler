@@ -16,7 +16,8 @@
           "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
           "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
           "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)",
-          "stop_when_home": "Stop and return to the dock when someone comes home"
+          "stop_when_home": "Stop and return to the dock when someone comes home",
+          "notify_entities": "Also send notices to (optional, e.g. your phone)"
         }
       },
       "rooms": {
@@ -45,7 +46,8 @@
           "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
           "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
           "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)",
-          "stop_when_home": "Stop and return to the dock when someone comes home"
+          "stop_when_home": "Stop and return to the dock when someone comes home",
+          "notify_entities": "Also send notices to (optional, e.g. your phone)"
         }
       },
       "rooms": {

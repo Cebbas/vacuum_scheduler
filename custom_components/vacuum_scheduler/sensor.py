@@ -47,6 +47,7 @@ class VacuumSchedulerRoomsSensor(SensorEntity):
         return {
             "rooms": self._store.data.get("rooms", []),
             "zones": self._store.data.get("zones", []),
+            "paused": {room: pause["since"] for room, pause in self._store.data["paused"].items()},
         }
 
 

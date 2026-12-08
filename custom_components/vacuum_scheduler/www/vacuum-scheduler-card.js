@@ -8,6 +8,14 @@ const PROFILES = {
   semester: { label: "Semester", icon: "mdi:beach" },
 };
 
+const VIEWS = {
+  rooms: { label: "Rum", icon: "mdi:floor-plan" },
+  zones: { label: "Zoner", icon: "mdi:vector-square" },
+};
+
+const DEFAULT_RESTART_AFTER = 3;
+const RESTART_AFTER = { 3: "3 dagar", 7: "7 dagar", 0: "Aldrig" };
+
 const MODES = {
   vacuum: { label: "Dammsug", icon: "mdi:vacuum-outline" },
   mop: { label: "Mopp", icon: "mdi:water-outline" },
@@ -74,6 +82,8 @@ const sizeText = ([x1, y1, x2, y2]) =>
     .map((mm) => (Math.abs(mm) / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 }))
     .join(" × ")} m`;
 
+const daysSince = (day) => Math.round((new Date(new Date().toDateString()) - new Date(`${day}T00:00`)) / 864e5);
+
 const STYLE = `
   :host { display: block; color: var(--primary-text-color); font-family: var(--ha-font-family-body, Roboto, sans-serif);
     --accent: var(--primary-color); --line: var(--divider-color); --muted: var(--secondary-text-color);
@@ -101,6 +111,12 @@ const STYLE = `
   .tabs { display: flex; border-bottom: 1px solid var(--line); }
   .tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; font-size: 15px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
   .tab.active { color: var(--primary-text-color); font-weight: 500; border-color: var(--accent); }
+  .switch { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--muted); flex-shrink: 0; transition: background .15s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  .line[aria-checked="true"] .switch { background: var(--accent); }
+  .line[aria-checked="true"] .switch::after { transform: translateX(20px); }
+  .hint { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0 0 12px; }
+  .more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; margin-top: 12px; padding: 0; font-size: 14px; font-weight: 500; text-align: left; }
   .badge { font-size: 12px; font-weight: 500; color: var(--accent); }
   .pass { background: var(--surface); border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px); }
   .pass + .pass { margin-top: 10px; }
@@ -109,7 +125,6 @@ const STYLE = `
   .head ha-icon { color: var(--muted); }
   .pass.running .head > ha-icon:first-child { color: var(--accent); }
   .editor { padding: 4px 16px 16px; }
-  h2 { font-size: 16px; font-weight: 500; margin: 8px 0 10px; }
   .label { font-size: 14px; color: var(--muted); margin: 16px 0 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); font-size: 14px; }
@@ -138,6 +153,8 @@ const STYLE = `
   .size { font-size: 14px; color: var(--muted); min-height: 20px; }
   .corner { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
   .error { color: var(--error-color); font-size: 14px; margin-top: 12px; }
+  @media (max-width: 560px) { .tab { position: relative; flex-direction: column; gap: 4px; padding: 8px 0; font-size: 14px; }
+    .tab .badge { position: absolute; top: 6px; left: calc(50% + 12px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); font-size: 0; } }
   @media (max-width: 420px) { .corner { grid-template-columns: 1fr 1fr; } .corner .btn { grid-column: 1 / -1; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 `;
@@ -149,6 +166,9 @@ class VacuumSchedulerCard extends HTMLElement {
     // Sidebar panel mode never calls setConfig(), only card mode does.
     this._config = { ...DEFAULT_CONFIG };
     this._profile = null;
+    this._view = null; // "rooms" or "zones", otherwise the profile's passes
+    this._advanced = false;
+    this._paused = {};
     this._editingId = null;
     this._draft = null; // zone being created or edited
     this._error = "";
@@ -210,6 +230,7 @@ class VacuumSchedulerCard extends HTMLElement {
     if (this._missedUpdate) return;
     this._rooms = this._attrs("rooms_entity").rooms || [];
     this._zones = this._attrs("rooms_entity").zones || [];
+    this._paused = this._attrs("rooms_entity").paused || {};
     this._blocks = {
       normal: this._attrs("normal_entity").blocks || [],
       semester: this._attrs("semester_entity").blocks || [],
@@ -283,9 +304,19 @@ class VacuumSchedulerCard extends HTMLElement {
         this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true }));
         return;
       case "tab":
-        this._profile = id;
+        this._view = VIEWS[id] ? id : null;
+        if (!this._view) this._profile = id;
         this._editingId = null;
+        this._error = "";
         break;
+      case "advanced":
+        this._advanced = !this._advanced;
+        break;
+      case "pause": {
+        const paused = !(id in this._paused);
+        await this._call("vacuum_scheduler", "set_room_paused", { room: id, paused });
+        return;
+      }
       case "open":
         this._editingId = this._editingId === id ? null : id;
         break;
@@ -309,6 +340,12 @@ class VacuumSchedulerCard extends HTMLElement {
         return;
       case "zone":
         this._toggle("zones", id);
+        return;
+      case "first":
+        this._toggle("first", id);
+        return;
+      case "restart":
+        this._updateBlock(() => ({ restart_after: Number(id) }));
         return;
       case "cycles":
         this._updateBlock(() => ({ cycles: Number(id) }));
@@ -552,7 +589,7 @@ class VacuumSchedulerCard extends HTMLElement {
     }
     const day = this._status().last_run?.[block.id];
     if (!day) return "";
-    const days = Math.round((new Date(new Date().toDateString()) - new Date(`${day}T00:00`)) / 864e5);
+    const days = daysSince(day);
     return days <= 0 ? "Klart idag" : days === 1 ? "Senast igår" : `Senast för ${days} dagar sedan`;
   }
 
@@ -579,7 +616,18 @@ class VacuumSchedulerCard extends HTMLElement {
     const mode = MODES[block.mode] || MODES.vacuum;
     const cycles = block.cycles || 1;
     const name = this._blockName(block);
-    const meta = [mode.label, `${cycles} varv`, running ? "Körs nu" : this._lastRun(block)].filter(Boolean);
+    const off = this._blockName({ rooms: (block.rooms || []).filter((id) => id in this._paused) });
+    const meta = [
+      mode.label,
+      `${cycles} varv`,
+      running ? "Körs nu" : this._lastRun(block),
+      off && `Avstängt: ${off}`,
+    ].filter(Boolean);
+    const parts = [
+      ...this._rooms.filter((r) => (block.rooms || []).includes(r.segment_id)).map((r) => [r.segment_id, r.name]),
+      ...this._zones.filter((z) => (block.zones || []).includes(z.id)).map((z) => [`zone:${z.id}`, z.name]),
+    ];
+    const restartAfter = block.restart_after ?? DEFAULT_RESTART_AFTER;
     const chip = (action, id, label, selected, icon) => `
       <button class="chip ${selected ? "selected" : ""}" data-action="${action}" data-id="${esc(id)}" aria-pressed="${selected}">
         ${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${esc(label)}</button>`;
@@ -616,6 +664,19 @@ class VacuumSchedulerCard extends HTMLElement {
           <div class="steps">${Array.from({ length: MAX_CYCLES - MIN_CYCLES + 1 }, (_, i) => i + MIN_CYCLES)
             .map((n) => chip("cycles", n, n, n === cycles))
             .join("")}</div>
+          <button class="more" data-action="advanced" aria-expanded="${this._advanced}">Avancerat<ha-icon icon="mdi:chevron-${this._advanced ? "up" : "down"}"></ha-icon></button>
+          ${
+            this._advanced
+              ? `<div class="label" style="margin-top:4px">Städa alltid först, varje dag</div>
+          ${
+            parts.length
+              ? `<div class="chips">${parts.map(([key, label]) => chip("first", key, label, (block.first || []).includes(key))).join("")}</div>`
+              : `<p class="hint">Välj rum eller zoner i passet först.</p>`
+          }
+          <div class="label">Börja om från början om dammsugaren inte kört på</div>
+          <div class="steps">${[3, 7, 0].map((n) => chip("restart", n, RESTART_AFTER[n], n === restartAfter)).join("")}</div>`
+              : ""
+          }
           <div class="actions">
             <button class="btn danger" data-action="delete" data-id="${esc(block.id)}"><ha-icon icon="mdi:delete-outline"></ha-icon>Ta bort</button>
             <button class="btn" data-action="run" data-id="${esc(block.id)}" ${busy || !name ? "disabled" : ""}><ha-icon icon="mdi:play"></ha-icon>Kör nu</button>
@@ -676,10 +737,43 @@ class VacuumSchedulerCard extends HTMLElement {
       </div>`;
   }
 
+  _renderRooms() {
+    return `
+      <section>
+        <p class="hint">Stäng av ett rum som inte går att städa just nu. Det hoppas över i alla pass tills du slår på det igen. Du får en notis när det varit avstängt i 3 dagar.</p>
+        <div class="box">${this._rooms
+          .map((room) => {
+            const since = this._paused[room.segment_id];
+            const days = since ? daysSince(since) : 0;
+            const text = !since
+              ? "Städas"
+              : days <= 0
+                ? "Avstängt sedan idag"
+                : days === 1
+                  ? "Avstängt sedan igår"
+                  : `Avstängt i ${days} dagar`;
+            return `
+          <button class="line" role="switch" aria-checked="${!since}" data-action="pause" data-id="${esc(room.segment_id)}">
+            <div class="grow"><div class="title">${esc(room.name)}</div><div class="sub">${text}</div></div>
+            <span class="switch"></span>
+          </button>`;
+          })
+          .join("")}</div>
+      </section>`;
+  }
+
+  _renderPasses(blocks) {
+    return `
+      <section>
+        ${blocks.map((b) => this._renderPass(b)).join("")}
+        ${blocks.length ? "" : `<div class="box empty">Inga pass än. Lägg till ett och välj vad som ska städas när huset är tomt.</div>`}
+        <button class="btn wide" data-action="add"><ha-icon icon="mdi:plus"></ha-icon>Nytt pass</button>
+      </section>`;
+  }
+
   _renderZones() {
     return `
       <section>
-        <h2>Zoner</h2>
         <div class="box">
           ${this._zones
             .filter((z) => z.id !== this._draft?.id)
@@ -701,8 +795,7 @@ class VacuumSchedulerCard extends HTMLElement {
 
   _render() {
     if (!this._hass || this._drag) return;
-    const tab = this._tab();
-    const blocks = this._blocks[tab];
+    const tab = this._view || this._tab();
     const activeProfile = this._status().active_profile;
 
     // Redrawing replaces the elements, so put keyboard focus back where it was.
@@ -727,9 +820,9 @@ class VacuumSchedulerCard extends HTMLElement {
       }
       <div class="content">
         ${this._renderStatus()}
-        ${this._error && !this._draft ? `<div class="error" role="alert">${esc(this._error)}</div>` : ""}
+        ${this._error && !(this._draft && tab === "zones") ? `<div class="error" role="alert">${esc(this._error)}</div>` : ""}
         <div class="tabs">
-          ${Object.entries(PROFILES)
+          ${Object.entries({ ...PROFILES, ...VIEWS })
             .map(
               ([key, p]) => `
             <button class="tab ${key === tab ? "active" : ""}" data-action="tab" data-id="${key}" aria-pressed="${key === tab}">
@@ -738,12 +831,7 @@ class VacuumSchedulerCard extends HTMLElement {
             )
             .join("")}
         </div>
-        <section>
-          ${blocks.map((b) => this._renderPass(b)).join("")}
-          ${blocks.length ? "" : `<div class="box empty">Inga pass än. Lägg till ett och välj vad som ska städas när huset är tomt.</div>`}
-          <button class="btn wide" data-action="add"><ha-icon icon="mdi:plus"></ha-icon>Nytt pass</button>
-        </section>
-        ${this._renderZones()}
+        ${tab === "rooms" ? this._renderRooms() : tab === "zones" ? this._renderZones() : this._renderPasses(this._blocks[tab])}
       </div>`;
 
     if (focusKey) this.shadowRoot.querySelector(focusKey)?.focus({ preventScroll: true });

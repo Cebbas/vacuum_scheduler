@@ -102,7 +102,7 @@ pausas schemat också. Panelen visar vad som pausar.
 
 En zon är en rektangel på kartan, till exempel under matbordet:
 
-1. Tryck **Ny zon** i panelen och ge den ett namn.
+1. Öppna fliken **Zoner** i panelen, tryck **Ny zon** och ge den ett namn.
 2. Välj våning om dammsugaren har flera kartor.
 3. Dra över kartan för att rita zonen. Flytta den genom att dra i rutan, och
    ändra storlek i hörnen. Spara.
@@ -114,6 +114,29 @@ hoppas över. Görs kartan om i Roborock-appen behöver zonerna ritas på nytt.
 Kartorna hämtas från Home Assistants Roborock-integration. Går de inte att hämta
 för din modell anger du i stället två motstående hörn, som kan läsas av från
 dammsugarens position.
+
+## Stänga av ett rum tillfälligt
+
+Är det mycket framme på golvet i ett rum stänger du av det under fliken **Rum**.
+Det hoppas då över i alla pass, även med **Kör nu**, tills du slår på det igen.
+Stängs rummet av medan det städas körs det pågående varvet klart. Zoner påverkas
+inte, så ta bort en zon i rummet ur passet om den också ska hoppas över.
+
+När ett rum varit avstängt i 3 dagar kommer en notis klockan 10. Den visas i Home
+Assistant, och på mobilen om du väljer den under **Konfigurera → Skicka även
+notiser till**. Samma val gäller notisen när dammsugaren rapporterar fel.
+
+## Avancerat i ett pass
+
+Öppna passet och tryck **Avancerat**:
+
+- **Städa alltid först, varje dag** – till exempel zonen framför dörren. Den
+  städas före allt annat, även före ett annat pass som är kvar sedan igår.
+  Därefter fortsätter dammsugaren där den var. Avbryts det som ska städas först
+  görs alla dess varv om.
+- **Börja om från början om dammsugaren inte kört på** – 3 dagar, 7 dagar eller
+  aldrig. Har den inte städat alls på så länge, inte heller från Roborock-appen,
+  börjar passet om i stället för att fortsätta. Standard är 3 dagar.
 
 ## Testa ett pass direkt
 
@@ -142,7 +165,8 @@ data:
   redan städats under dagen hoppas över i senare pass.
 - **Avbrutna pass** – fortsätter med det som är kvar nästa gång huset är tomt.
   Är det en ny dag görs resten från igår först, och sedan dagens pass för de rum
-  som inte redan städats under dagen. Panelen visar vad som är kvar.
+  som inte redan städats under dagen. Panelen visar vad som är kvar. Har
+  dammsugaren inte kört på 3 dagar börjar passet om, se Avancerat.
 - **Semester** – semesterpass körs med det intervall du valt. Är huset tomt
   flera dagar i rad startar de klockan 10.
 - **Upptagen dammsugare** – städar den redan eller är otillgänglig görs ett

@@ -532,3 +532,169 @@ async def test_zone_on_another_floor_is_skipped(hass, start, sent):
     assert len(sent) == 1
     assert run_state(hass, entry)["cleaned_rooms"] == ["zone:z2"]
     assert "a" in run_state(hass, entry)["last_run"]
+
+
+async def set_paused(hass, room, paused):
+    await hass.services.async_call(DOMAIN, "set_room_paused", {"room": room, "paused": paused}, blocking=True)
+
+
+def days_ago(days):
+    return (dt_util.now().date() - timedelta(days=days)).isoformat()
+
+
+async def test_paused_room_is_left_out(hass, start, sent):
+    async_mock_service(hass, "persistent_notification", "dismiss")
+    entry = await start([block("a", ["16"]), block("b", ["16", "17"])])
+    await set_paused(hass, "16", True)
+    assert hass.states.get("sensor.vacuum_scheduler_rooms").attributes["paused"] == {"16": days_ago(0)}
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "run_block_now", {"profile": "normal", "block_id": "a"}, blocking=True
+        )
+    with pytest.raises(ServiceValidationError):
+        await set_paused(hass, "99", True)
+    await leave(hass)
+    await clean(hass)
+    assert segments(sent) == [[17]]
+    # Nothing was cleaned in "a", so it still runs today if the room is turned on.
+    assert set(run_state(hass, entry)["last_run"]) == {"b"}
+    hass.states.async_set(HOME, "1")
+    await set_paused(hass, "16", False)
+    await leave(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [16]]
+
+
+async def test_room_paused_during_the_pass(hass, start, sent):
+    entry = await start([block("a", ["16", "17"], cycles=2)])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    await set_paused(hass, "16", True)
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[16], [17], [17]]
+    assert run_state(hass, entry)["cleaned_rooms"] == ["17"]
+
+
+async def test_reminder_about_paused_room(hass, start):
+    dismissed = async_mock_service(hass, "persistent_notification", "dismiss")
+    pushed = async_mock_service(hass, "notify", "send_message")
+    entry = await start(notify_entities=["notify.phone"])
+    created = async_mock_service(hass, "persistent_notification", "create")
+    store = hass.data[DOMAIN][entry.entry_id]["store"]
+    await set_paused(hass, "16", True)
+
+    for days, expected in ((2, 0), (3, 1), (4, 1)):
+        store.data["paused"]["16"]["since"] = days_ago(days)
+        await vs._remind_paused_rooms(hass, entry, store)
+        await hass.async_block_till_done()
+        assert (len(created), len(pushed)) == (expected, expected)
+    assert "Kök" in pushed[0].data["message"] and "3 dagar" in pushed[0].data["message"]
+    # Turning it off again when it already is doesn't restart the count.
+    await set_paused(hass, "16", True)
+    assert store.data["paused"]["16"]["since"] == days_ago(4)
+    await set_paused(hass, "16", False)
+    await hass.async_block_till_done()
+    assert dismissed[0].data["notification_id"] == created[0].data["notification_id"]
+
+
+async def test_reminder_runs_daily(hass, start):
+    entry = await start()
+    with patch.object(vs, "_remind_paused_rooms", AsyncMock()) as remind:
+        at = dt_util.now().replace(hour=10, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        async_fire_time_changed(hass, at)
+        await hass.async_block_till_done()
+    remind.assert_awaited_once()
+    assert entry.state.recoverable
+
+
+async def test_phone_that_is_gone_does_not_stop_the_notice(hass, start):
+    entry = await start(notify_entities=["notify.gone"])
+    created = async_mock_service(hass, "persistent_notification", "create")
+    await vs._send_notice(hass, entry, "x", "t", "m")
+    await hass.async_block_till_done()
+    assert len(created) == 1
+
+
+async def test_first_is_cleaned_every_day_before_leftovers(hass, start, sent):
+    rooms = [*ROOMS, {"segment_id": "18", "name": "Sovrum"}, {"segment_id": "19", "name": "Dörr"}]
+    entry = await start(
+        [{**block("a", ["16", "19"]), "first": ["19"]}, block("b", ["17", "18"])], rooms=rooms
+    )
+    state = run_state(hass, entry)
+    state["last_clean"] = days_ago(1)
+    state["last_run"] = {"a": days_ago(1)}
+    state["progress"]["b"] = {"started": days_ago(1), "done": {"17": 1}}
+    await leave(hass)
+    for _ in range(4):
+        await clean(hass)
+    # The door, what was left in b, then today's a and b without what's already done.
+    assert segments(sent) == [[19], [18], [16], [17]]
+    assert state["last_run"] == {"a": days_ago(0), "b": days_ago(0)}
+
+    hass.states.async_set(HOME, "1")
+    await leave(hass)
+    assert len(sent) == 4
+
+
+async def test_first_then_continue_in_the_same_pass(hass, start, sent):
+    zone = {**block("a", ["16", "17"]), "zones": ["z1"], "first": ["zone:z1"]}
+    entry = await start([zone])
+    await hass.services.async_call(DOMAIN, "set_zones", {"zones": [ZONE]}, blocking=True)
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    await interrupt(hass)
+    assert [c.data["command"] for c in sent] == ["app_zoned_clean", "app_segment_clean", "app_segment_clean"]
+    assert segments(sent)[1:] == [[16], [17]]
+    status = hass.states.get("sensor.vacuum_scheduler_status")
+    assert status.attributes["remaining"] == {"a": ["17"]}
+
+    # The next day.
+    run_state(hass, entry)["date"] = days_ago(1)
+    run_state(hass, entry)["progress"]["a"]["started"] = days_ago(1)
+    sent.clear()
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    assert sent[0].data["command"] == "app_zoned_clean"
+    assert segments(sent)[1:] == [[17], [16]]
+
+
+async def test_interrupted_first_job_is_not_counted(hass, start, sent):
+    entry = await start([{**block("a", ["16", "17"]), "first": ["17"]}])
+    await leave(hass)
+    await interrupt(hass)
+    assert run_state(hass, entry)["cleaned_rooms"] == []
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [17], [16]]
+
+
+async def test_manual_run_starts_with_first(hass, start, sent):
+    await start([{**block("a", ["16", "17"]), "first": ["17"]}])
+    await hass.services.async_call(
+        DOMAIN, "run_block_now", {"profile": "normal", "block_id": "a"}, blocking=True
+    )
+    await tick()
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [16]]
+
+
+@pytest.mark.parametrize(
+    ("idle_days", "settings", "expected"),
+    [(2, {}, [17]), (3, {}, [16]), (3, {"restart_after": 7}, [17]), (30, {"restart_after": 0}, [17])],
+)
+async def test_starts_over_after_days_without_cleaning(hass, start, sent, idle_days, settings, expected):
+    entry = await start([{**block("a", ["16", "17"]), **settings}])
+    state = run_state(hass, entry)
+    state["last_clean"] = days_ago(idle_days)
+    state["progress"]["a"] = {"started": days_ago(40), "done": {"16": 1}}
+    await leave(hass)
+    assert segments(sent) == [expected]
+    await robot(hass, "cleaning")
+    assert state["last_clean"] == days_ago(0)

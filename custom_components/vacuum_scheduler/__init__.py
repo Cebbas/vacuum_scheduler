@@ -31,6 +31,7 @@ from .const import (
     CONF_CLEAN_MODE_ENTITY,
     CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
+    CONF_NOTIFY_ENTITIES,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
     CONF_SEMESTER_INTERVAL_DAYS,
@@ -43,6 +44,7 @@ from .const import (
     DEFAULT_AWAY_DELAY_MINUTES,
     DEFAULT_CLEAN_MODE,
     DEFAULT_CYCLES,
+    DEFAULT_RESTART_AFTER_DAYS,
     DEFAULT_SEMESTER_INTERVAL_DAYS,
     DEFAULT_STOP_WHEN_HOME,
     DOMAIN,
@@ -53,6 +55,7 @@ from .const import (
     PANEL_TITLE,
     PANEL_URL_PATH,
     PAUSED_GIVE_UP_SECONDS,
+    PAUSED_ROOM_REMINDER_DAYS,
     RETRY_SECONDS,
     STATIC_URL_BASE,
     STORAGE_KEY,
@@ -66,6 +69,7 @@ PLATFORMS = ["sensor"]
 
 SET_BLOCKS_SCHEMA = vol.Schema({vol.Required("profile"): cv.string, vol.Required("blocks"): list})
 SET_ROOMS_SCHEMA = vol.Schema({vol.Required("rooms"): list})
+SET_ROOM_PAUSED_SCHEMA = vol.Schema({vol.Required("room"): cv.string, vol.Required("paused"): cv.boolean})
 SET_ZONES_SCHEMA = vol.Schema(
     {
         vol.Required("zones"): [
@@ -89,8 +93,10 @@ def _empty_data() -> dict:
     return {
         "rooms": [],
         "zones": [],
+        # Rooms left out of all passes: segment id -> {"since": date, "notified": bool}
+        "paused": {},
         "schedules": {"normal": [], "semester": []},
-        "run_state": {"date": None, "cleaned_rooms": [], "last_run": {}, "progress": {}},
+        "run_state": {"date": None, "cleaned_rooms": [], "last_run": {}, "progress": {}, "last_clean": None},
     }
 
 
@@ -222,6 +228,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await store.async_save()
         _notify(hass)
 
+    async def handle_set_room_paused(call: ServiceCall) -> None:
+        room = call.data["room"]
+        if room not in {r["segment_id"] for r in store.data["rooms"]}:
+            raise ServiceValidationError(f"No room with segment ID {room}")
+        if call.data["paused"]:
+            store.data["paused"].setdefault(room, {"since": dt_util.now().date().isoformat(), "notified": False})
+        elif store.data["paused"].pop(room, None):
+            await hass.services.async_call(
+                "persistent_notification", "dismiss", {"notification_id": f"vacuum_scheduler_room_{room}"}
+            )
+        await store.async_save()
+        _notify(hass)
+
     async def handle_run_block_now(call: ServiceCall) -> None:
         block = next(
             (b for b in store.data["schedules"].get(call.data["profile"], []) if b["id"] == call.data["block_id"]),
@@ -229,6 +248,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         if block is None:
             raise ServiceValidationError(f"No block {call.data['block_id']} in profile {call.data['profile']}")
+        if not _block_jobs(store, block):
+            raise ServiceValidationError("Everything in this pass is turned off or removed")
         lock = hass.data[DOMAIN][entry.entry_id]["run_lock"]
         if lock.locked():
             raise ServiceValidationError("A cleaning pass is already running")
@@ -247,6 +268,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, "set_rooms", handle_set_rooms, schema=SET_ROOMS_SCHEMA)
     if not hass.services.has_service(DOMAIN, "set_zones"):
         hass.services.async_register(DOMAIN, "set_zones", handle_set_zones, schema=SET_ZONES_SCHEMA)
+    if not hass.services.has_service(DOMAIN, "set_room_paused"):
+        hass.services.async_register(
+            DOMAIN, "set_room_paused", handle_set_room_paused, schema=SET_ROOM_PAUSED_SCHEMA
+        )
     if not hass.services.has_service(DOMAIN, "run_block_now"):
         hass.services.async_register(
             DOMAIN,
@@ -324,22 +349,37 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_track_state_change_event(hass, [profile_entity], callback(lambda _event: _notify(hass)))
         )
 
+    async def _room_reminder(_now: datetime) -> None:
+        await _remind_paused_rooms(hass, entry, store)
+
+    entry.async_on_unload(
+        async_track_time_change(hass, _room_reminder, hour=DAILY_CHECK_HOUR, minute=0, second=0)
+    )
+
     # Error notifications: tell the person if the vacuum errors out mid-schedule.
     vacuum_entity = _entry_value(entry, CONF_VACUUM_ENTITY)
     unsub_error = None
     if vacuum_entity:
         async def _on_vacuum_state(event: Event) -> None:
             new_state = event.data.get("new_state")
-            if new_state and new_state.state == "error":
+            if new_state is None:
+                return
+            today = dt_util.now().date().isoformat()
+            # Any cleaning counts, also one started from the Roborock app.
+            if new_state.state == "cleaning" and store.data["run_state"]["last_clean"] != today:
+                store.data["run_state"]["last_clean"] = today
+                await store.async_save()
+            if new_state.state == "error":
+                old_state = event.data.get("old_state")
+                if old_state and old_state.state == "error":
+                    return
                 error_desc = new_state.attributes.get("error") or "okänt fel"
-                await hass.services.async_call(
-                    "persistent_notification",
-                    "create",
-                    {
-                        "title": "Dammsugarschema avbrutet",
-                        "message": f"{vacuum_entity} rapporterade ett fel under städning: {error_desc}",
-                        "notification_id": f"vacuum_scheduler_error_{entry.entry_id}",
-                    },
+                await _send_notice(
+                    hass,
+                    entry,
+                    f"vacuum_scheduler_error_{entry.entry_id}",
+                    "Dammsugarschema avbrutet",
+                    f"{vacuum_entity} rapporterade ett fel under städning: {error_desc}",
                 )
 
         unsub_error = async_track_state_change_event(hass, [vacuum_entity], _on_vacuum_state)
@@ -370,6 +410,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass.services.async_remove(DOMAIN, "set_rooms")
         if hass.services.has_service(DOMAIN, "set_zones"):
             hass.services.async_remove(DOMAIN, "set_zones")
+        if hass.services.has_service(DOMAIN, "set_room_paused"):
+            hass.services.async_remove(DOMAIN, "set_room_paused")
         if hass.services.has_service(DOMAIN, "run_block_now"):
             hass.services.async_remove(DOMAIN, "run_block_now")
         if hass.data[DOMAIN].pop("panel_registered", None):
@@ -442,6 +484,46 @@ def _house_is_empty(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 def _notify(hass: HomeAssistant) -> None:
     """Refresh the entities the panel reads."""
     hass.bus.async_fire(EVENT_SCHEDULE_UPDATED, {"profile": None})
+
+
+async def _send_notice(
+    hass: HomeAssistant, entry: ConfigEntry, notification_id: str, title: str, message: str
+) -> None:
+    """Show a notice in Home Assistant, and on the phones etc. chosen in Configure."""
+    await hass.services.async_call(
+        "persistent_notification",
+        "create",
+        {"title": title, "message": message, "notification_id": notification_id},
+    )
+    # One at a time, so that a phone that's gone doesn't stop the others.
+    for entity_id in _entry_value(entry, CONF_NOTIFY_ENTITIES) or []:
+        try:
+            await hass.services.async_call(
+                "notify",
+                "send_message",
+                {"entity_id": entity_id, "title": title, "message": message},
+                blocking=True,
+            )
+        except (HomeAssistantError, vol.Invalid) as err:
+            _LOGGER.warning("Vacuum Scheduler: could not notify %s: %s", entity_id, err)
+
+
+async def _remind_paused_rooms(hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore) -> None:
+    """Say so, once, when a room has been turned off for a few days."""
+    names = {r["segment_id"]: r["name"] for r in store.data["rooms"]}
+    for room, pause in list(store.data["paused"].items()):
+        days = (dt_util.now().date() - date.fromisoformat(pause["since"])).days
+        if room not in names or pause["notified"] or days < PAUSED_ROOM_REMINDER_DAYS:
+            continue
+        pause["notified"] = True
+        await store.async_save()
+        await _send_notice(
+            hass,
+            entry,
+            f"vacuum_scheduler_room_{room}",
+            f"{names[room]} städas inte",
+            f"{names[room]} har varit avstängt i {days} dagar. Slå på rummet i Vacuum Scheduler när det går att städa igen.",
+        )
 
 
 def _cancel_away_timer(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -536,7 +618,7 @@ def _stop_run(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 def _is_due(entry: ConfigEntry, store: VacuumSchedulerStore, profile: str, block: dict) -> bool:
     """Once a day for normal passes, every N days for vacation passes."""
-    if not block.get("rooms") and not block.get("zones"):
+    if not _block_jobs(store, block):
         return False
     last_run = store.data["run_state"]["last_run"].get(block["id"])
     if last_run is None:
@@ -552,6 +634,19 @@ def _next_block(entry: ConfigEntry, store: VacuumSchedulerStore, profile: str) -
     progress = store.data["run_state"]["progress"]
     due = [b for b in store.data["schedules"].get(profile, []) if _is_due(entry, store, profile, b)]
     return min(due, key=lambda b: b["id"] not in progress, default=None)
+
+
+def _drop_stale_progress(store: VacuumSchedulerStore) -> None:
+    """Start passes over, instead of continuing, if the vacuum hasn't run for days."""
+    run_state = store.data["run_state"]
+    for block in (b for blocks in store.data["schedules"].values() for b in blocks):
+        if (progress := run_state["progress"].get(block["id"])) is None:
+            continue
+        limit = block.get("restart_after", DEFAULT_RESTART_AFTER_DAYS)
+        last_clean = date.fromisoformat(run_state["last_clean"] or progress["started"])
+        if limit and (dt_util.now().date() - last_clean).days >= limit:
+            _LOGGER.info("Vacuum Scheduler: no cleaning since %s, block %s starts over", last_clean, block["id"])
+            del run_state["progress"][block["id"]]
 
 
 async def _run_active_profile(hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore) -> None:
@@ -576,6 +671,16 @@ async def _run_active_profile(hass: HomeAssistant, entry: ConfigEntry, store: Va
     async with lock:
         data["run_task"] = asyncio.current_task()
         try:
+            _drop_stale_progress(store)
+            # What's always cleaned first goes before everything else, also before
+            # another pass that's half-finished since yesterday.
+            for block in list(store.data["schedules"].get(profile, [])):
+                if not _first_jobs(store, block) or not _is_due(entry, store, profile, block):
+                    continue
+                if not _house_is_empty(hass, entry) or not await _run_block(
+                    hass, entry, store, block, first_only=True
+                ):
+                    return
             # Looked up again each time: finishing what was left from an earlier day
             # makes the same pass due for today.
             while _house_is_empty(hass, entry) and (block := _next_block(entry, store, profile)):
@@ -739,6 +844,7 @@ async def _run_block(
     store: VacuumSchedulerStore,
     block: dict,
     manual: bool = False,
+    first_only: bool = False,
 ) -> bool:
     """Run one pass to the end. Returns False if it was interrupted or failed.
 
@@ -749,7 +855,7 @@ async def _run_block(
     data["current_block"] = block["id"]
     _notify(hass)
     try:
-        return await _run_block_jobs(hass, entry, store, block, manual)
+        return await _run_block_jobs(hass, entry, store, block, manual, first_only)
     finally:
         data["current_block"] = None
         _notify(hass)
@@ -760,10 +866,10 @@ def _block_jobs(
 ) -> dict[str, tuple[str, list]]:
     """One vacuum command per room and zone, so that finished ones can be ticked off.
 
-    With current_map, zones drawn on another floor are left out: the robot would
+    Rooms that are turned off are left out. With current_map, zones drawn on another floor are left out: the robot would
     take their coordinates to be on the floor it's on.
     """
-    known_rooms = {r["segment_id"] for r in store.data["rooms"]}
+    known_rooms = {r["segment_id"] for r in store.data["rooms"]} - set(store.data["paused"])
     zone_coords = {
         z["id"]: z["coords"]
         for z in store.data["zones"]
@@ -780,6 +886,11 @@ def _block_jobs(
     }
 
 
+def _first_jobs(store: VacuumSchedulerStore, block: dict) -> list[str]:
+    """The rooms and zones in a pass that are cleaned first, every day it runs."""
+    return [k for k in _block_jobs(store, block) if k in (block.get("first") or [])]
+
+
 def _block_cycles(block: dict) -> int:
     return max(MIN_CYCLES, min(MAX_CYCLES, block.get("cycles") or DEFAULT_CYCLES))
 
@@ -788,7 +899,11 @@ def remaining_jobs(store: VacuumSchedulerStore) -> dict[str, list[str]]:
     """Rooms and zones left in each half-finished pass, for the panel."""
     progress = store.data["run_state"]["progress"]
     return {
-        b["id"]: [k for k in _block_jobs(store, b) if progress[b["id"]]["done"].get(k, 0) < _block_cycles(b)]
+        b["id"]: [
+            k
+            for k in _block_jobs(store, b)
+            if k not in _first_jobs(store, b) and progress[b["id"]]["done"].get(k, 0) < _block_cycles(b)
+        ]
         for blocks in store.data["schedules"].values()
         for b in blocks
         if b["id"] in progress
@@ -796,7 +911,12 @@ def remaining_jobs(store: VacuumSchedulerStore) -> dict[str, list[str]]:
 
 
 async def _run_block_jobs(
-    hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore, block: dict, manual: bool
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    store: VacuumSchedulerStore,
+    block: dict,
+    manual: bool,
+    first_only: bool,
 ) -> bool:
     vacuum_entity = _entry_value(entry, CONF_VACUUM_ENTITY)
     store.ensure_today()
@@ -805,22 +925,32 @@ async def _run_block_jobs(
     mode = block.get("mode") or DEFAULT_CLEAN_MODE
 
     # Continue an interrupted pass, also from an earlier day. A manual run always
-    # does everything and leaves the automatic pass's progress alone.
+    # does everything and leaves the automatic pass's progress alone. So do the jobs
+    # that always go first: they're done anew each day.
+    keep_progress = not manual and not first_only
     progress = {"started": run_state["date"], "done": {}}
-    if not manual:
+    if keep_progress:
         progress = run_state["progress"].get(block["id"], progress)
 
     first = True
     jobs = _block_jobs(store, block, get_current_map(hass, vacuum_entity))
     if len(jobs) < len(_block_jobs(store, block)):
         _LOGGER.warning("Vacuum Scheduler: skipping zones in block %s that are on another map", block["id"])
-    for key, (command, params) in jobs.items():
+    first_keys = _first_jobs(store, block)
+    if manual:
+        keys = sorted(jobs, key=lambda k: k not in first_keys)
+    else:
+        keys = [k for k in jobs if (k in first_keys) == first_only]
+    for key in keys:
+        command, params = jobs[key]
         store.ensure_today()
         job_date = run_state["date"]
         done = progress["done"].get(key, 0)
         if done >= cycles or (not manual and key in run_state["cleaned_rooms"]):
             continue
         for cycle in range(done, cycles):
+            if key in store.data["paused"]:
+                break  # Turned off since the pass started.
             if not first and not manual and not _house_is_empty(hass, entry):
                 _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
                 return False
@@ -833,16 +963,18 @@ async def _run_block_jobs(
             if not await _clean_once(hass, vacuum_entity, command, params):
                 return False
             progress["done"][key] = cycle + 1
-            if not manual:
+            if keep_progress:
                 run_state["progress"][block["id"]] = progress
                 await store.async_save()
                 _notify(hass)
-        # A job that ran past midnight belongs to the day it started.
-        store.ensure_today()
-        if run_state["date"] == job_date:
-            run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
+        else:
+            # A job that ran past midnight belongs to the day it started.
+            store.ensure_today()
+            if run_state["date"] == job_date:
+                run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
+                await store.async_save()
 
-    if not manual:
+    if keep_progress:
         run_state["last_run"][block["id"]] = progress["started"]
         run_state["progress"].pop(block["id"], None)
         known = {b["id"] for blocks in store.data["schedules"].values() for b in blocks}

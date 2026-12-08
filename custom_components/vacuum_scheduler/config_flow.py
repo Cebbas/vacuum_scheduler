@@ -13,6 +13,7 @@ from .const import (
     CONF_CLEAN_MODE_ENTITY,
     CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
+    CONF_NOTIFY_ENTITIES,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
     CONF_ROOMS_RAW,
@@ -109,6 +110,7 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
             suggested_hold=self._value(CONF_HOLD_ENTITIES),
             suggested_clean_mode=self._value(CONF_CLEAN_MODE_ENTITY),
             suggested_stop_when_home=self._value(CONF_STOP_WHEN_HOME),
+            suggested_notify=self._value(CONF_NOTIFY_ENTITIES),
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
@@ -152,6 +154,7 @@ def _base_schema(
     suggested_hold: list[str] | None = None,
     suggested_clean_mode: str | None = None,
     suggested_stop_when_home: bool | None = None,
+    suggested_notify: list[str] | None = None,
 ) -> vol.Schema:
     vacuum_kwargs: dict[str, Any] = {}
     profile_kwargs: dict[str, Any] = {}
@@ -159,6 +162,7 @@ def _base_schema(
     mop_kwargs: dict[str, Any] = {}
     hold_kwargs: dict[str, Any] = {}
     mode_kwargs: dict[str, Any] = {}
+    notify_kwargs: dict[str, Any] = {}
     if suggested_vacuum:
         vacuum_kwargs["description"] = {"suggested_value": suggested_vacuum}
     if suggested_profile:
@@ -171,6 +175,8 @@ def _base_schema(
         hold_kwargs["description"] = {"suggested_value": suggested_hold}
     if suggested_clean_mode:
         mode_kwargs["description"] = {"suggested_value": suggested_clean_mode}
+    if suggested_notify:
+        notify_kwargs["description"] = {"suggested_value": suggested_notify}
 
     schema: dict = {
         vol.Required(CONF_VACUUM_ENTITY, **vacuum_kwargs): selector.EntitySelector(
@@ -195,6 +201,9 @@ def _base_schema(
         ): selector.BooleanSelector(),
         vol.Optional(CONF_HOLD_ENTITIES, **hold_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain=["input_boolean", "binary_sensor", "switch"], multiple=True)
+        ),
+        vol.Optional(CONF_NOTIFY_ENTITIES, **notify_kwargs): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="notify", multiple=True)
         ),
         vol.Optional(CONF_PROFILE_ENTITY, **profile_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="input_boolean")

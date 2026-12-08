@@ -11,6 +11,7 @@ CONF_PRESENCE_ENTITY = "presence_entity"  # zone/person/device_tracker - drives 
 CONF_AWAY_DELAY_MINUTES = "away_delay_minutes"
 CONF_HOLD_ENTITIES = "hold_entities"  # helpers that stop all passes while on, e.g. guests
 CONF_STOP_WHEN_HOME = "stop_when_home"
+CONF_NOTIFY_ENTITIES = "notify_entities"  # notify.* that get our notices, besides HA itself
 CONF_SEMESTER_INTERVAL_DAYS = "semester_interval_days"
 CONF_CLEAN_MODE_ENTITY = "clean_mode_entity"  # Roborock's "Cleaning mode" select
 CONF_MOP_INTENSITY_ENTITY = "mop_intensity_entity"  # Roborock's "Mop intensity" select
@@ -19,6 +20,8 @@ DEFAULT_PROFILES = ["normal", "semester"]
 DEFAULT_AWAY_DELAY_MINUTES = 10
 DEFAULT_SEMESTER_INTERVAL_DAYS = 1
 DEFAULT_STOP_WHEN_HOME = True
+DEFAULT_RESTART_AFTER_DAYS = 3  # no cleaning for this long: start passes over instead of continuing
+PAUSED_ROOM_REMINDER_DAYS = 3
 
 EVENT_SCHEDULE_UPDATED = "vacuum_scheduler_schedule_updated"
 
@@ -42,7 +45,7 @@ CYCLE_SETTLE_SECONDS = 5 * 60  # docked this long = done, not a mop wash/bin emp
 PAUSED_GIVE_UP_SECONDS = 15 * 60
 
 RETRY_SECONDS = 5 * 60  # vacuum busy/unavailable when a pass should start
-DAILY_CHECK_HOUR = 10  # when vacation passes run on days nobody leaves home
+DAILY_CHECK_HOUR = 10  # vacation passes on days nobody leaves home, and reminders
 
 # Sidebar panel: serves www/ straight from the integration, no manual
 # copy-to-config/www or Lovelace resource registration needed.
