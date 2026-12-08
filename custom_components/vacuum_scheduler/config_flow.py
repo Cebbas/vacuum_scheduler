@@ -10,6 +10,8 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_AWAY_DELAY_MINUTES,
+    CONF_CLEAN_MODE_ENTITY,
+    CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
@@ -102,6 +104,8 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
             suggested_away_delay=self._value(CONF_AWAY_DELAY_MINUTES),
             suggested_semester_interval=self._value(CONF_SEMESTER_INTERVAL_DAYS),
             suggested_mop_intensity=self._value(CONF_MOP_INTENSITY_ENTITY),
+            suggested_hold=self._value(CONF_HOLD_ENTITIES),
+            suggested_clean_mode=self._value(CONF_CLEAN_MODE_ENTITY),
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
@@ -142,11 +146,15 @@ def _base_schema(
     suggested_away_delay: int | None = None,
     suggested_semester_interval: int | None = None,
     suggested_mop_intensity: str | None = None,
+    suggested_hold: list[str] | None = None,
+    suggested_clean_mode: str | None = None,
 ) -> vol.Schema:
     vacuum_kwargs: dict[str, Any] = {}
     profile_kwargs: dict[str, Any] = {}
     presence_kwargs: dict[str, Any] = {}
     mop_kwargs: dict[str, Any] = {}
+    hold_kwargs: dict[str, Any] = {}
+    mode_kwargs: dict[str, Any] = {}
     if suggested_vacuum:
         vacuum_kwargs["description"] = {"suggested_value": suggested_vacuum}
     if suggested_profile:
@@ -155,6 +163,10 @@ def _base_schema(
         presence_kwargs["description"] = {"suggested_value": suggested_presence}
     if suggested_mop_intensity:
         mop_kwargs["description"] = {"suggested_value": suggested_mop_intensity}
+    if suggested_hold:
+        hold_kwargs["description"] = {"suggested_value": suggested_hold}
+    if suggested_clean_mode:
+        mode_kwargs["description"] = {"suggested_value": suggested_clean_mode}
 
     schema: dict = {
         vol.Required(CONF_VACUUM_ENTITY, **vacuum_kwargs): selector.EntitySelector(
@@ -173,6 +185,9 @@ def _base_schema(
         ): selector.NumberSelector(
             selector.NumberSelectorConfig(min=0, max=120, step=1, mode=selector.NumberSelectorMode.BOX)
         ),
+        vol.Optional(CONF_HOLD_ENTITIES, **hold_kwargs): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain=["input_boolean", "binary_sensor", "switch"], multiple=True)
+        ),
         vol.Optional(CONF_PROFILE_ENTITY, **profile_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="input_boolean")
         ),
@@ -181,6 +196,9 @@ def _base_schema(
             default=suggested_semester_interval or DEFAULT_SEMESTER_INTERVAL_DAYS,
         ): selector.NumberSelector(
             selector.NumberSelectorConfig(min=1, max=30, step=1, mode=selector.NumberSelectorMode.BOX)
+        ),
+        vol.Optional(CONF_CLEAN_MODE_ENTITY, **mode_kwargs): selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="select")
         ),
         vol.Optional(CONF_MOP_INTENSITY_ENTITY, **mop_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="select")

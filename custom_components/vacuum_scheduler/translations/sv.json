@@ -13,7 +13,9 @@
           "away_delay_minutes": "Minuter tomt innan ett pass startar",
           "profile_entity": "Profilväxlare (valfritt)",
           "semester_interval_days": "Dagar mellan semesterpass",
-          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, krävs för moppning)"
+          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, bara om städläge saknas)",
+          "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
+          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)"
         }
       },
       "rooms": {
@@ -39,7 +41,9 @@
           "away_delay_minutes": "Minuter tomt innan ett pass startar",
           "profile_entity": "Profilväxlare (valfritt)",
           "semester_interval_days": "Dagar mellan semesterpass",
-          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, krävs för moppning)"
+          "mop_intensity_entity": "Entitet för moppintensitet (valfritt, bara om städläge saknas)",
+          "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
+          "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)"
         }
       },
       "rooms": {

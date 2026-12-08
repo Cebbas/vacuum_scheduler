@@ -40,7 +40,8 @@ Kräver Home Assistant 2024.7 eller senare.
    - Ange hur många dagar det ska gå mellan semesterpassen (standard: 1, alltså
      varje dag).
    - Valfritt, krävs för moppning: välj Roborock-integrationens
-     select-entitet **Mop intensity** (moppintensitet).
+     select-entitet **Städläge** (Cleaning mode). Saknar din modell den väljer
+     du **Moppintensitet** (Mop intensity) i stället.
    - Nästa steg: lista dina rum som `segment_id,namn` – en rad per rum.
 
      **Så hittar du segment-ID:n:** kör åtgärden `roborock.get_maps` på din
@@ -100,10 +101,38 @@ som klart, utan körs om från början nästa gång huset varit tomt. **Har du e
 rummen två gånger. Pausen i automationen ovan är viktig: det är den som visar
 att städningen avbröts och inte blev klar.
 
+## Pausa schemat när någon är hemma
+
+Närvaron märker bara av personer som spåras i Home Assistant. För barn, gäster
+och andra utan spårad mobil använder du vanliga hjälpare:
+
+1. Skapa en under **Inställningar → Enheter & tjänster → Hjälpare → Skapa
+   hjälpare → Växla**, till exempel "Någon är hemma". Har du redan en för
+   gäster går den lika bra.
+2. Välj den under **Konfigurera** på Vacuum Scheduler, i fältet **Städa inte när
+   någon av dessa är på**. Du kan välja flera.
+
+Så länge någon av dem är på startar inga pass, och ett varv som redan pågår körs
+klart. När alla är av räknas väntetiden om från början. Går en hjälpare inte att
+läsa av, till exempel för att den tagits bort, pausas schemat också. Panelen
+visar vad som pausar.
+
+## Zoner
+
+En zon är en rektangel på kartan, till exempel under matbordet:
+
+1. Tryck **Ny zon** i panelen och ge den ett namn.
+2. Skicka dammsugaren till ett hörn från Roborock-appen och tryck **Hämta**.
+3. Gör likadant i hörnet snett emot och spara. Koordinaterna går också att
+   skriva in för hand.
+
+Zonen går sedan att välja i passen, ensam eller ihop med rum. Rummen städas
+först och zonerna därefter. Görs kartan om i Roborock-appen behöver zonerna
+mätas in på nytt.
+
 ## Testa ett pass direkt
 
-Anropa tjänsten manuellt för att testa utan att vänta på att huset ska bli
-tomt:
+Öppna passet i panelen och tryck **Kör nu**, eller anropa tjänsten:
 
 ```yaml
 action: vacuum_scheduler.run_block_now
@@ -131,10 +160,9 @@ data:
   flera dagar i rad startar de klockan 10.
 - **Upptagen dammsugare** – städar den redan eller är otillgänglig görs ett
   nytt försök var 5:e minut så länge huset är tomt.
-- **Läge** – Dammsug stänger av vattnet, Mopp stänger av suget och Bägge
-  använder båda. Utan vald moppintensitet (eller om modellen saknar sugläget
-  `off`) körs passet med dammsugarens aktuella inställningar och en varning
-  loggas.
+- **Läge** – valt läge ställs in på dammsugaren innan passet startar, via
+  Städläge eller moppintensitet och sugeffekt. Är ingen av entiteterna vald
+  körs pass med mopp med dammsugarens aktuella inställningar och en varning loggas.
 - **Felnotis** – går dammsugaren in i `error` skapas en notis i Home Assistant.
 
 ## Att verifiera på din egen maskin

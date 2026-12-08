@@ -6,7 +6,8 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, EVENT_SCHEDULE_UPDATED
+from . import _active_profile, _entry_value, _held_by
+from .const import CONF_VACUUM_ENTITY, DOMAIN, EVENT_SCHEDULE_UPDATED
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback):
@@ -15,6 +16,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         VacuumSchedulerRoomsSensor(store, entry),
         VacuumSchedulerScheduleSensor(store, entry, "normal"),
         VacuumSchedulerScheduleSensor(store, entry, "semester"),
+        VacuumSchedulerStatusSensor(hass.data[DOMAIN][entry.entry_id], entry),
     ]
     async_add_entities(entities)
 
@@ -42,7 +44,10 @@ class VacuumSchedulerRoomsSensor(SensorEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"rooms": self._store.data.get("rooms", [])}
+        return {
+            "rooms": self._store.data.get("rooms", []),
+            "zones": self._store.data.get("zones", []),
+        }
 
 
 class VacuumSchedulerScheduleSensor(SensorEntity):
@@ -63,4 +68,37 @@ class VacuumSchedulerScheduleSensor(SensorEntity):
         return {
             "profile": self._profile,
             "blocks": self._store.data.get("schedules", {}).get(self._profile, []),
+        }
+
+
+class VacuumSchedulerStatusSensor(SensorEntity):
+    """What the scheduler is doing right now, for the panel."""
+
+    _attr_icon = "mdi:robot-vacuum"
+    _attr_name = "Vacuum Scheduler Status"
+    _attr_should_poll = False
+
+    def __init__(self, data: dict, entry: ConfigEntry) -> None:
+        self._data = data
+        self._entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_status"
+
+    @property
+    def native_value(self) -> str:
+        if self._data["current_block"]:
+            return "running"
+        if _held_by(self.hass, self._entry):
+            return "held"
+        return "countdown" if self._data["next_run"] else "waiting"
+
+    @property
+    def extra_state_attributes(self):
+        next_run = self._data["next_run"]
+        return {
+            "vacuum_entity": _entry_value(self._entry, CONF_VACUUM_ENTITY),
+            "active_profile": _active_profile(self.hass, self._entry),
+            "held_by": _held_by(self.hass, self._entry),
+            "current_block": self._data["current_block"],
+            "next_run": next_run.isoformat() if next_run else None,
+            "last_run": dict(self._data["store"].data["run_state"]["last_run"]),
         }

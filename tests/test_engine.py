@@ -246,6 +246,25 @@ async def test_clean_mode(hass, start, sent, mode, fan, water):
     assert len(sent) == 1
 
 
+@pytest.mark.parametrize(
+    ("mode", "expected"), [("vacuum", ["vacuum"]), ("mop", ["mop"]), ("vacuum_mop", [])]
+)
+async def test_clean_mode_select_is_preferred(hass, start, sent, mode, expected):
+    fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
+    select_calls = async_mock_service(hass, "select", "select_option")
+    hass.states.async_set(
+        "select.mode", "vac_and_mop", {"options": ["vacuum", "vac_and_mop", "mop", "custom"]}
+    )
+    await start(
+        [block("a", ["16"], mode=mode)], mop_intensity_entity=MOP, clean_mode_entity="select.mode"
+    )
+    await leave(hass)
+    assert [c.data["option"] for c in select_calls] == expected
+    assert all(c.data["entity_id"] == "select.mode" for c in select_calls)
+    assert fan_calls == []
+    assert len(sent) == 1
+
+
 async def test_vacuum_mode_restores_suction_after_mopping(hass, start, sent):
     fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
     hass.states.async_set(VACUUM, "docked", {"fan_speed": "off", "fan_speed_list": ["off", "balanced"]})
@@ -274,3 +293,105 @@ async def test_upgrade_from_old_storage(hass, start, hass_storage):
     entry = await start()
     assert run_state(hass, entry)["last_run"] == {}
     assert run_state(hass, entry)["cleaned_rooms"] == []
+
+
+ZONE = {"id": "z1", "name": "Matbord", "coords": [26000, 27000, 24000, 25000]}
+GUESTS = "input_boolean.guests"
+KIDS = "input_boolean.someone_home"
+HOLD = {"hold_entities": [GUESTS, KIDS]}
+
+
+@pytest.fixture
+def helpers(hass):
+    hass.states.async_set(GUESTS, "off")
+    hass.states.async_set(KIDS, "off")
+
+
+async def set_helper(hass, entity_id, value):
+    hass.states.async_set(entity_id, value)
+    await tick()
+
+
+async def test_rooms_then_zones(hass, start, sent):
+    entry = await start([{**block("a", ["16"]), "zones": ["z1", "deleted"]}])
+    await hass.services.async_call(DOMAIN, "set_zones", {"zones": [ZONE]}, blocking=True)
+    await leave(hass)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+    assert [c.data["command"] for c in sent] == ["app_segment_clean", "app_zoned_clean"]
+    assert sent[1].data["params"] == [[24000, 25000, 26000, 27000, 1]]
+
+    # Interrupted during the zone: the finished room isn't cleaned again.
+    await robot(hass, "cleaning", "paused", "docked")
+    await tick(0.1)
+    assert run_state(hass, entry)["last_run"] == {}
+    hass.states.async_set(HOME, "1")
+    await tick()
+    await leave(hass)
+    assert [c.data["command"] for c in sent][2:] == ["app_zoned_clean"]
+
+
+async def test_zone_without_area_is_rejected(hass, start):
+    await start()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "set_zones", {"zones": [{**ZONE, "coords": [1, 2, 1, 4]}]}, blocking=True
+        )
+
+
+@pytest.mark.parametrize("helper", [GUESTS, KIDS])
+@pytest.mark.parametrize("state", ["on", "unavailable"])
+async def test_helper_holds_passes(hass, start, sent, helpers, helper, state):
+    await start([block("a", ["16"])], **HOLD)
+    await set_helper(hass, helper, state)
+    status = hass.states.get("sensor.vacuum_scheduler_status")
+    assert (status.state, status.attributes["held_by"]) == ("held", [helper])
+    await leave(hass)
+    assert len(sent) == 0
+
+    await set_helper(hass, helper, "off")
+    assert len(sent) == 0
+    assert hass.states.get("sensor.vacuum_scheduler_status").state == "countdown"
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+    assert len(sent) == 1
+    assert hass.states.get("sensor.vacuum_scheduler_status").state == "running"
+
+
+async def test_all_helpers_must_be_off(hass, start, sent, helpers):
+    await start([block("a", ["16"])], **HOLD)
+    await set_helper(hass, GUESTS, "on")
+    await set_helper(hass, KIDS, "on")
+    await leave(hass)
+    await set_helper(hass, GUESTS, "off")
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+    assert len(sent) == 0
+
+
+async def test_helper_cancels_countdown_and_next_cycle(hass, start, sent, helpers):
+    await start([block("a", ["16"], cycles=2)], **HOLD)
+    hass.states.async_set(HOME, "0")
+    await tick()
+    await set_helper(hass, KIDS, "on")
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+    assert len(sent) == 0
+
+    await set_helper(hass, KIDS, "off")
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+    await robot(hass, "cleaning")
+    await set_helper(hass, KIDS, "on")
+    await robot(hass, "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 1
+
+
+async def test_helper_already_on_at_startup(hass, start, sent, helpers):
+    hass.states.async_set(KIDS, "on")
+    hass.states.async_set(HOME, "0")
+    await start([block("a", ["16"])], **HOLD)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await tick()
+    assert len(sent) == 0

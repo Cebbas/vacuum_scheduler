@@ -13,7 +13,9 @@
           "away_delay_minutes": "Minutes empty before a pass starts",
           "profile_entity": "Profile switch (optional)",
           "semester_interval_days": "Days between vacation passes",
-          "mop_intensity_entity": "Mop intensity entity (optional, needed for mopping)"
+          "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
+          "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
+          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)"
         }
       },
       "rooms": {
@@ -39,7 +41,9 @@
           "away_delay_minutes": "Minutes empty before a pass starts",
           "profile_entity": "Profile switch (optional)",
           "semester_interval_days": "Days between vacation passes",
-          "mop_intensity_entity": "Mop intensity entity (optional, needed for mopping)"
+          "mop_intensity_entity": "Mop intensity entity (optional, only if there is no cleaning mode)",
+          "hold_entities": "Never clean while any of these is on (optional, e.g. guests)",
+          "clean_mode_entity": "Cleaning mode entity (optional, needed for mopping)"
         }
       },
       "rooms": {

@@ -12,7 +12,7 @@ set_blocks:
             - semester
     blocks:
       required: true
-      description: List of {id, rooms, cycles, mode} objects. mode is one of vacuum/mop/vacuum_mop.
+      description: List of {id, rooms, zones, cycles, mode} objects. mode is one of vacuum/mop/vacuum_mop.
       example: []
 
 set_rooms:
@@ -24,9 +24,20 @@ set_rooms:
       description: List of {segment_id, name} objects.
       example: []
 
+set_zones:
+  name: Set zones
+  description: Replace all zones. Coordinates are two opposite corners on the vacuum's map.
+  fields:
+    zones:
+      required: true
+      description: List of {id, name, coords} objects, where coords is [x1, y1, x2, y2].
+      example: '[{"id": "a1b2", "name": "Under the table", "coords": [24000, 25000, 26000, 27000]}]'
+      selector:
+        object:
+
 run_block_now:
   name: Run a block now
-  description: Manually trigger a specific schedule block's segment clean immediately.
+  description: Manually trigger a specific schedule block immediately.
   fields:
     profile:
       required: true
