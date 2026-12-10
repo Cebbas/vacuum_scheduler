@@ -880,6 +880,48 @@ async def test_interrupted_first_job_is_not_counted(hass, start, sent):
     assert segments(sent) == [[17], [17], [16]]
 
 
+async def test_first_each_time_is_cleaned_every_time_everyone_leaves(hass, start, sent):
+    entry = await start([{**block("a", ["16", "17"]), "first_each_time": ["17"]}])
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [16]]
+
+    # Home again and away: only the room that's first every time, the pass is done.
+    hass.states.async_set(HOME, "1")
+    await hass.async_block_till_done()
+    assert run_state(hass, entry)["away_cleaned"] == []
+    await leave(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [16], [17]]
+
+    # Still away, a retry doesn't do it again.
+    await leave(hass)
+    assert len(sent) == 3
+
+
+async def test_first_once_a_day_is_not_redone_after_coming_home(hass, start, sent):
+    await start([{**block("a", ["16", "17"]), "first": ["17"]}])
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    hass.states.async_set(HOME, "1")
+    await hass.async_block_till_done()
+    await leave(hass)
+    assert segments(sent) == [[17], [16]]
+
+
+async def test_interrupted_first_each_time_is_redone(hass, start, sent):
+    entry = await start([{**block("a", ["16", "17"]), "first_each_time": ["17"]}])
+    await leave(hass)
+    await interrupt(hass)
+    assert run_state(hass, entry)["away_cleaned"] == []
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [17], [16]]
+
+
 async def test_manual_run_starts_with_first(hass, start, sent):
     await start([{**block("a", ["16", "17"]), "first": ["17"]}])
     await hass.services.async_call(

@@ -364,8 +364,19 @@ class VacuumSchedulerCard extends HTMLElement {
         this._toggle("zones", id);
         return;
       case "first":
-        this._toggle("first", id);
+      case "first_each_time": {
+        // A room is first either once a day or every time, not both.
+        const other = action === "first" ? "first_each_time" : "first";
+        this._updateBlock((b) => {
+          const list = b[action] || [];
+          const on = !list.includes(id);
+          return {
+            [action]: on ? [...list, id] : list.filter((x) => x !== id),
+            [other]: (b[other] || []).filter((x) => !on || x !== id),
+          };
+        });
         return;
+      }
       case "restart":
         this._updateBlock(() => ({ restart_after: Number(id) }));
         return;
@@ -695,7 +706,13 @@ class VacuumSchedulerCard extends HTMLElement {
           <button class="more" data-action="advanced" aria-expanded="${this._advanced}">Avancerat<ha-icon icon="mdi:chevron-${this._advanced ? "up" : "down"}"></ha-icon></button>
           ${
             this._advanced
-              ? `<div class="label" style="margin-top:4px">Städa alltid först, varje dag</div>
+              ? `<div class="label" style="margin-top:4px">Städa först varje gång alla gått hemifrån</div>
+          ${
+            parts.length
+              ? `<div class="chips">${parts.map(([key, label]) => chip("first_each_time", key, label, (block.first_each_time || []).includes(key))).join("")}</div>`
+              : `<p class="hint">Välj rum eller zoner i passet först.</p>`
+          }
+          <div class="label">Städa först en gång om dagen</div>
           ${
             parts.length
               ? `<div class="chips">${parts.map(([key, label]) => chip("first", key, label, (block.first || []).includes(key))).join("")}</div>`

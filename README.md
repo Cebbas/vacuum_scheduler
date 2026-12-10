@@ -147,8 +147,12 @@ notiser till**. Samma val gäller notisen när dammsugaren rapporterar fel.
 
 Öppna passet och tryck **Avancerat**:
 
-- **Städa alltid först, varje dag** – till exempel zonen framför dörren. Den
-  städas före allt annat, även före ett annat pass som är kvar sedan igår.
+- **Städa först varje gång alla gått hemifrån** – till exempel zonen framför
+  dörren. Den städas först varje gång huset blir tomt, även om den redan är
+  städad i dag och även om resten av passet redan är klart.
+- **Städa först en gång om dagen** – städas först den första gången huset är
+  tomt under dagen och görs sedan inte om förrän nästa dag.
+- Båda städas före allt annat, även före ett annat pass som är kvar sedan igår.
   Därefter fortsätter dammsugaren där den var. Avbryts det som ska städas först
   görs alla dess varv om.
 - **Börja om från början om dammsugaren inte kört på** – 3 dagar, 7 dagar eller

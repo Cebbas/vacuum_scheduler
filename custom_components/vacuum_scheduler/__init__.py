@@ -116,6 +116,8 @@ def _empty_data() -> dict:
             "date": None,
             "cleaned_rooms": [],
             "cleaned_modes": {},
+            # Rooms and zones done since everyone last left, for "first, every time".
+            "away_cleaned": [],
             "last_run": {},
             "progress": {},
             "last_clean": None,
@@ -334,6 +336,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 # A tracker dropping out is no reason to abort a pass.
                 if new_state.state not in ("unknown", "unavailable"):
                     _stop_run(hass, entry)
+                    _start_new_away(hass, store)
             elif not was_away:
                 # Only on the home -> away transition: attribute updates (GPS) and
                 # moves between zones while away must not restart the countdown.
@@ -511,6 +514,14 @@ def _held_by(hass: HomeAssistant, entry: ConfigEntry) -> list[str]:
     ]
 
 
+@callback
+def _start_new_away(hass: HomeAssistant, store: VacuumSchedulerStore) -> None:
+    """Someone is home: what's cleaned first every time is done again next time they leave."""
+    if store.data["run_state"]["away_cleaned"]:
+        store.data["run_state"]["away_cleaned"] = []
+        hass.async_create_task(store.async_save())
+
+
 def _house_is_empty(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Nobody tracked is home, and no helper says that someone untracked is."""
     return _is_away(hass, _entry_value(entry, CONF_PRESENCE_ENTITY)) and not _held_by(hass, entry)
@@ -652,6 +663,10 @@ def _stop_run(hass: HomeAssistant, entry: ConfigEntry) -> None:
     hass.async_create_task(_stop(), "vacuum_scheduler stop pass")
 
 
+def _block_profile(store: VacuumSchedulerStore, block: dict) -> str:
+    return next((p for p, blocks in store.data["schedules"].items() if any(b["id"] == block["id"] for b in blocks)), "normal")
+
+
 def _is_due(entry: ConfigEntry, store: VacuumSchedulerStore, profile: str, block: dict) -> bool:
     """Once a day for normal passes, every N days for vacation passes."""
     if not _block_jobs(store, block):
@@ -694,7 +709,9 @@ async def _run_active_profile(hass: HomeAssistant, entry: ConfigEntry, store: Va
     if store.ensure_today():
         await store.async_save()
 
-    if not _next_block(entry, store, profile) or not _house_is_empty(hass, entry):
+    if not (_next_block(entry, store, profile) or _each_time_pending(store, profile)) or not _house_is_empty(
+        hass, entry
+    ):
         return
 
     vacuum_state = hass.states.get(vacuum_entity)
@@ -709,9 +726,12 @@ async def _run_active_profile(hass: HomeAssistant, entry: ConfigEntry, store: Va
         try:
             _drop_stale_progress(store)
             # What's always cleaned first goes before everything else, also before
-            # another pass that's half-finished since yesterday.
+            # another pass that's half-finished since yesterday. What's first every
+            # time is done each time everyone leaves, also when the pass isn't due.
             for block in list(store.data["schedules"].get(profile, [])):
-                if not _first_jobs(store, block) or not _is_due(entry, store, profile, block):
+                if not _each_time_jobs(store, block) and not (
+                    _first_jobs(store, block) and _is_due(entry, store, profile, block)
+                ):
                     continue
                 if not _house_is_empty(hass, entry) or not await _run_block(
                     hass, entry, store, block, first_only=True
@@ -1114,8 +1134,23 @@ def _block_jobs(
 
 
 def _first_jobs(store: VacuumSchedulerStore, block: dict) -> list[str]:
-    """The rooms and zones in a pass that are cleaned first, every day it runs."""
-    return [k for k in _block_jobs(store, block) if k in (block.get("first") or [])]
+    """The rooms and zones in a pass that are cleaned first: once a day, or every time."""
+    first = {*(block.get("first") or []), *(block.get("first_each_time") or [])}
+    return [k for k in _block_jobs(store, block) if k in first]
+
+
+def _each_time_jobs(store: VacuumSchedulerStore, block: dict) -> list[str]:
+    """The rooms and zones cleaned first every time everyone leaves, not just once a day."""
+    return [k for k in _block_jobs(store, block) if k in (block.get("first_each_time") or [])]
+
+
+def _each_time_pending(store: VacuumSchedulerStore, profile: str) -> bool:
+    done = store.data["run_state"]["away_cleaned"]
+    return any(
+        k not in done and k not in store.data["paused"]
+        for b in store.data["schedules"].get(profile, [])
+        for k in _each_time_jobs(store, b)
+    )
 
 
 def _block_cycles(block: dict) -> int:
@@ -1164,6 +1199,9 @@ async def _run_block_jobs(
     if len(jobs) < len(_block_jobs(store, block)):
         _LOGGER.warning("Vacuum Scheduler: skipping zones in block %s that are on another map", block["id"])
     first_keys = _first_jobs(store, block)
+    each_time = _each_time_jobs(store, block)
+    if first_only and not _is_due(entry, store, _block_profile(store, block), block):
+        first_keys = each_time
     if manual:
         keys = sorted(jobs, key=lambda k: k not in first_keys)
     else:
@@ -1173,7 +1211,10 @@ async def _run_block_jobs(
         store.ensure_today()
         job_date = run_state["date"]
         done = progress["done"].get(key, 0)
-        if done >= cycles or (not manual and _cleaned_today(run_state, key, mode)):
+        if key in each_time and not manual:
+            if key in run_state["away_cleaned"]:
+                continue
+        elif done >= cycles or (not manual and _cleaned_today(run_state, key, mode)):
             continue
         if key in store.data["paused"]:
             continue  # Turned off since the pass started.
@@ -1215,6 +1256,8 @@ async def _run_block_jobs(
                 if job["rounds_done"] == rounds and run_state["date"] == job_date:
                     run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
                     run_state["cleaned_modes"][key] = sorted({*run_state["cleaned_modes"].get(key, []), mode})
+                if job["rounds_done"] == rounds and key in each_time:
+                    run_state["away_cleaned"] = sorted({*run_state["away_cleaned"], key})
                 await store.async_save()
                 _notify(hass)
         if job["rounds_done"] < rounds:

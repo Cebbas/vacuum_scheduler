@@ -12,7 +12,7 @@ set_blocks:
             - semester
     blocks:
       required: true
-      description: List of {id, rooms, zones, cycles, mode, first, restart_after} objects. mode is one of vacuum/mop/vacuum_mop. first lists rooms (segment id) and zones ("zone:" + id) to clean first every day. restart_after is the number of days without cleaning before the pass starts over, 0 for never.
+      description: List of {id, rooms, zones, cycles, mode, first, first_each_time, restart_after} objects. mode is one of vacuum/mop/vacuum_mop. first lists rooms (segment id) and zones ("zone:" + id) to clean first once a day, first_each_time those to clean first every time everyone leaves. restart_after is the number of days without cleaning before the pass starts over, 0 for never.
       example: []
 
 set_rooms:
