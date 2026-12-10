@@ -563,7 +563,13 @@ class VacuumSchedulerCard extends HTMLElement {
     const state = this._hass.states[this._config.status_entity]?.state;
     if (state === "running") {
       const block = Object.values(this._blocks).flat().find((b) => b.id === status.current_block);
-      return `Kör pass: ${(block && this._blockName(block)) || "okänt"}`;
+      const text = `Kör pass: ${(block && this._blockName(block)) || "okänt"}`;
+      const job = status.current_job;
+      if (!job) return text;
+      const zone = job.key.startsWith("zone:");
+      const where = this._blockName({ rooms: zone ? [] : [job.key], zones: zone ? [job.key.slice(5)] : [] });
+      const percent = job.percent == null ? "" : `, ${job.percent} %`;
+      return `${text} · Nu ${where || "okänt"}, ${job.rounds} varv${percent}`;
     }
     if (state === "held") {
       const names = (status.held_by || []).map((id) => {

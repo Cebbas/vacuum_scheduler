@@ -72,8 +72,11 @@ Kräver Home Assistant 2024.7 eller senare.
 Den **bygger och sparar pass, och kör dem ett i taget när huset varit tomt
 tillräckligt länge**. Kommer någon hem mitt i ett pass avbryts städningen och
 dammsugaren åker till dockan. Nästa gång huset varit tomt fortsätter passet där
-det var: färdiga rum hoppas över, och rummet som avbröts görs om med alla sina
-varv. Det
+det var: färdiga rum hoppas över, och i rummet som avbröts körs de varv som var
+kvar. Hur många varv den hann räknas ut från Roborocks sensor *Städförlopp*
+(procent), och avrundas nedåt så att inget varv hoppas över. Utan den sensorn
+görs rummet om med alla sina varv. Panelen visar vilket rum som städas och hur
+långt det har kommit. Det
 gäller även om ni inte går förrän nästa dag. Pass som du startat själv avbryts
 inte.
 

@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, ServiceCall, State, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -205,6 +206,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "run_lock": asyncio.Lock(),
         "next_run": None,
         "current_block": None,
+        "current_job": None,
         "run_task": None,
     }
 
@@ -862,6 +864,78 @@ async def _run_block(
         _notify(hass)
 
 
+def _progress_entity(hass: HomeAssistant, vacuum_entity: str) -> str | None:
+    """The Roborock 'cleaning progress' sensor of the same robot, in percent of the job."""
+    registry = er.async_get(hass)
+    vacuum = registry.async_get(vacuum_entity)
+    if vacuum is None or vacuum.device_id is None:
+        return None
+    return next(
+        (
+            e.entity_id
+            for e in er.async_entries_for_device(registry, vacuum.device_id)
+            if e.domain == "sensor" and e.translation_key == "clean_percent"
+        ),
+        None,
+    )
+
+
+def _percent(state) -> int | None:
+    try:
+        return max(0, min(100, int(float(state.state))))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+async def _clean_job(
+    hass: HomeAssistant, data: dict, vacuum_entity: str, job: dict, command: str, params: list
+) -> bool:
+    """Clean one room or zone. Returns whether it finished.
+
+    The rounds it got through are put in job["rounds_done"], also when the run is
+    cancelled because someone came home.
+
+    The robot doesn't say which round it's on, only how far it is. If the figure
+    starts over while it's still cleaning, each start-over is a finished round;
+    otherwise it's taken as the share of the whole job. Either way it's rounded
+    down: rather one round too many than one too few.
+    """
+    progress_entity = _progress_entity(hass, vacuum_entity)
+    rounds = job["rounds"]
+    best = 0  # Highest since the last start-over.
+    restarts = 0
+
+    @callback
+    def _on_progress(event: Event) -> None:
+        nonlocal best, restarts
+        percent = _percent(event.data.get("new_state"))
+        vacuum = hass.states.get(vacuum_entity)
+        # It also goes back to 0 when the robot heads home: only a drop while it
+        # cleans is a new round.
+        if percent is None or vacuum is None or vacuum.state != "cleaning":
+            return
+        if best >= 50 and percent <= best - 30:
+            restarts += 1
+            best = 0
+        best = max(best, percent)
+        job["percent"] = best
+        _notify(hass)
+
+    unsub = async_track_state_change_event(hass, [progress_entity], _on_progress) if progress_entity else None
+    data["current_job"] = job
+    _notify(hass)
+    finished = False
+    try:
+        finished = await _clean_once(hass, vacuum_entity, command, params)
+    finally:
+        if unsub:
+            unsub()
+        data["current_job"] = None
+        _notify(hass)
+        job["rounds_done"] = rounds if finished else min(rounds - 1, restarts or best * rounds // 100)
+    return finished
+
+
 def _block_jobs(
     store: VacuumSchedulerStore, block: dict, current_map: int | None = None
 ) -> dict[str, tuple[str, Callable[[int], list]]]:
@@ -964,17 +1038,30 @@ async def _run_block_jobs(
         # Every time: the robot can fall back to its own mode after a job.
         await _apply_clean_mode(hass, entry, vacuum_entity, mode)
         first = False
-        # All rounds in one command. Stopped halfway, the robot doesn't say how many
-        # rounds it got through, so the room is done over with all of them.
+        # All rounds in one command. Stopped halfway, the rounds it got through are
+        # counted from how far into the job it was, and the rest are done next time.
         rounds = cycles - done
         _LOGGER.info("Vacuum Scheduler: block %s, cleaning %s, %d round(s)", block["id"], key, rounds)
-        if not await _clean_once(hass, vacuum_entity, command, params(rounds)):
+        job = {"key": key, "rounds": rounds, "percent": None, "rounds_done": 0}
+        finished = False
+        try:
+            finished = await _clean_job(
+                hass, hass.data[DOMAIN][entry.entry_id], vacuum_entity, job, command, params(rounds)
+            )
+        finally:
+            # Also when the run is cancelled because someone came home.
+            if job["rounds_done"]:
+                progress["done"][key] = done + job["rounds_done"]
+                if keep_progress:
+                    run_state["progress"][block["id"]] = progress
+                    await store.async_save()
+                    _notify(hass)
+                if not finished:
+                    _LOGGER.info(
+                        "Vacuum Scheduler: %s stopped after %d of %d round(s)", key, job["rounds_done"], rounds
+                    )
+        if not finished:
             return False
-        progress["done"][key] = cycles
-        if keep_progress:
-            run_state["progress"][block["id"]] = progress
-            await store.async_save()
-            _notify(hass)
         # A job that ran past midnight belongs to the day it started.
         store.ensure_today()
         if run_state["date"] == job_date:

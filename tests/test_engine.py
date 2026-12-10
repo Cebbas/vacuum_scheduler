@@ -198,6 +198,76 @@ async def test_rounds_left_from_an_older_version_are_finished(hass, start, sent)
     assert rounds(sent) == [2]
 
 
+PROGRESS = "sensor.robot_cleaning_progress"
+
+
+@pytest.fixture
+def progress_sensor(hass):
+    """The Roborock 'cleaning progress' sensor, on the same device as the vacuum."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    owner = MockConfigEntry(domain="roborock")
+    owner.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(config_entry_id=owner.entry_id, identifiers={("roborock", "x")})
+    registry = er.async_get(hass)
+    # Registered before the vacuum's state is set, or the id would get a suffix.
+    vacuum = hass.states.get(VACUUM)
+    hass.states.async_remove(VACUUM)
+    for domain, object_id, key in (("vacuum", "robot", "roborock"), ("sensor", "robot_cleaning_progress", "clean_percent")):
+        registry.async_get_or_create(
+            domain, "roborock", object_id, config_entry=owner, device_id=device.id,
+            suggested_object_id=object_id, translation_key=key,
+        )
+    hass.states.async_set(VACUUM, vacuum.state, vacuum.attributes)
+    hass.states.async_set(PROGRESS, "0")
+
+
+async def interrupt_at(hass, *percents):
+    await robot(hass, "cleaning")
+    for percent in percents:
+        hass.states.async_set(PROGRESS, str(percent))
+        await tick(0.01)
+    hass.states.async_set(HOME, "1")
+    await robot(hass, "paused", "returning", "docked")
+    hass.states.async_set(PROGRESS, "0")
+    await tick(0.1)
+
+
+@pytest.mark.parametrize(
+    ("percents", "left"),
+    [
+        ((10, 20, 30), 3),  # Still in the first of three rounds.
+        ((20, 50, 60), 2),  # Over a third of the whole job: one round done.
+        ((40, 80, 10, 40), 2),  # Started over once while cleaning: one round done.
+        ((40, 80, 5, 90, 5), 1),  # Started over twice.
+        ((99,), 1),  # Nearly done, but the last round is never taken as done.
+    ],
+)
+async def test_interrupted_job_continues_with_the_rounds_left(hass, start, sent, progress_sensor, percents, left):
+    entry = await start([block("a", ["16"], cycles=3)])
+    await leave(hass)
+    await interrupt_at(hass, *percents)
+    assert rounds(sent) == [3]
+    sent.clear()
+    await leave(hass)
+    assert rounds(sent) == [left]
+    await clean(hass)
+    assert run_state(hass, entry)["cleaned_rooms"] == ["16"]
+
+
+async def test_status_shows_how_far_the_job_is(hass, start, sent, progress_sensor):
+    await start([block("a", ["16"], cycles=2)])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    hass.states.async_set(PROGRESS, "42")
+    await tick()
+    status = hass.states.get("sensor.vacuum_scheduler_status")
+    assert status.attributes["current_job"] == {"key": "16", "rounds": 2, "percent": 42, "rounds_done": 0}
+    await clean(hass)
+    assert hass.states.get("sensor.vacuum_scheduler_status").attributes["current_job"] is None
+
+
 async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
     await start([block("a", ["16", "17"])])
     await leave(hass)

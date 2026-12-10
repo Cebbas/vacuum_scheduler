@@ -100,6 +100,7 @@ class VacuumSchedulerStatusSensor(SensorEntity):
             "active_profile": _active_profile(self.hass, self._entry),
             "held_by": _held_by(self.hass, self._entry),
             "current_block": self._data["current_block"],
+            "current_job": self._data.get("current_job"),
             "next_run": next_run.isoformat() if next_run else None,
             "remaining": remaining_jobs(self._data["store"]),
             "last_run": dict(self._data["store"].data["run_state"]["last_run"]),
