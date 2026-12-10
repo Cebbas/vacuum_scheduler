@@ -326,6 +326,21 @@ async def test_clean_mode_select_is_preferred(hass, start, sent, mode, expected)
     assert len(sent) == 1
 
 
+async def test_clean_mode_is_set_again_every_cycle(hass, start, sent):
+    """The robot can go back to its own mode after a job; set it before each one."""
+    select_calls = async_mock_service(hass, "select", "select_option")
+    options = {"options": ["vacuum", "vac_and_mop", "mop", "custom"]}
+    hass.states.async_set("select.mode", "vac_and_mop", options)
+    await start([block("a", ["16"], cycles=2)], clean_mode_entity="select.mode")
+    await leave(hass)
+    assert len(sent) == 1
+    hass.states.async_set("select.mode", "vac_and_mop", options)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.1)
+    assert len(sent) == 2
+    assert [c.data["option"] for c in select_calls] == ["vacuum", "vacuum"]
+
+
 async def test_vacuum_mode_restores_suction_after_mopping(hass, start, sent):
     fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
     hass.states.async_set(VACUUM, "docked", {"fan_speed": "off", "fan_speed_list": ["off", "balanced"]})

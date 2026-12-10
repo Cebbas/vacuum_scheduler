@@ -954,9 +954,9 @@ async def _run_block_jobs(
             if not first and not manual and not _house_is_empty(hass, entry):
                 _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
                 return False
-            if first:
-                await _apply_clean_mode(hass, entry, vacuum_entity, mode)
-                first = False
+            # Every time: the robot can fall back to its own mode after a job.
+            await _apply_clean_mode(hass, entry, vacuum_entity, mode)
+            first = False
             _LOGGER.info(
                 "Vacuum Scheduler: block %s, cleaning %s, cycle %d of %d", block["id"], key, cycle + 1, cycles
             )
