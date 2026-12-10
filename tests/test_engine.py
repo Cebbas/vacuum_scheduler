@@ -199,6 +199,8 @@ async def test_rounds_left_from_an_older_version_are_finished(hass, start, sent)
 
 
 PROGRESS = "sensor.robot_cleaning_progress"
+BATTERY = "sensor.robot_battery"
+STATUS = "sensor.robot_status"
 
 
 @pytest.fixture
@@ -214,13 +216,20 @@ def progress_sensor(hass):
     # Registered before the vacuum's state is set, or the id would get a suffix.
     vacuum = hass.states.get(VACUUM)
     hass.states.async_remove(VACUUM)
-    for domain, object_id, key in (("vacuum", "robot", "roborock"), ("sensor", "robot_cleaning_progress", "clean_percent")):
+    for domain, object_id, key, device_class in (
+        ("vacuum", "robot", "roborock", None),
+        ("sensor", "robot_cleaning_progress", "clean_percent", None),
+        ("sensor", "robot_battery", None, "battery"),
+        ("sensor", "robot_status", "status", None),
+    ):
         registry.async_get_or_create(
             domain, "roborock", object_id, config_entry=owner, device_id=device.id,
-            suggested_object_id=object_id, translation_key=key,
+            suggested_object_id=object_id, translation_key=key, original_device_class=device_class,
         )
     hass.states.async_set(VACUUM, vacuum.state, vacuum.attributes)
     hass.states.async_set(PROGRESS, "0")
+    hass.states.async_set(BATTERY, "100")
+    hass.states.async_set(STATUS, "charging")
 
 
 async def interrupt_at(hass, *percents):
@@ -266,6 +275,67 @@ async def test_status_shows_how_far_the_job_is(hass, start, sent, progress_senso
     assert status.attributes["current_job"] == {"key": "16", "rounds": 2, "percent": 42, "rounds_done": 0}
     await clean(hass)
     assert hass.states.get("sensor.vacuum_scheduler_status").attributes["current_job"] is None
+
+
+@pytest.fixture
+def slow_settle():
+    """A dock wait long enough to tell apart from the quick one."""
+    with patch.object(vs, "CYCLE_SETTLE_SECONDS", 0.6), patch.object(vs, "QUICK_SETTLE_SECONDS", 0.05):
+        yield
+
+
+@pytest.mark.parametrize(
+    ("battery", "status", "quick"),
+    [("90", "charging", True), ("80", "charging", False), ("90", "emptying_the_bin", False)],
+)
+async def test_full_battery_starts_the_next_job_straight_away(
+    hass, start, sent, progress_sensor, slow_settle, battery, status, quick
+):
+    await start([block("a", ["16", "17"])])
+    await leave(hass)
+    hass.states.async_set(BATTERY, battery)
+    hass.states.async_set(STATUS, status)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.2)
+    assert len(sent) == (2 if quick else 1)
+    await tick(0.6)
+    assert len(sent) == 2
+
+
+async def test_quick_start_can_be_turned_off(hass, start, sent, progress_sensor, slow_settle):
+    await start([block("a", ["16", "17"])])
+    await hass.services.async_call(DOMAIN, "set_settings", {"start_now_above": 0}, blocking=True)
+    await leave(hass)
+    await robot(hass, "cleaning", "returning", "docked")
+    await tick(0.2)
+    assert len(sent) == 1
+
+
+async def test_low_battery_charges_before_the_next_job(hass, start, sent, progress_sensor):
+    entry = await start([block("a", ["16", "17"])])
+    await leave(hass)
+    hass.states.async_set(BATTERY, "20")
+    await clean(hass)
+    assert len(sent) == 1
+    hass.states.async_set(BATTERY, "34")
+    await tick(0.1)
+    assert len(sent) == 1
+    hass.states.async_set(BATTERY, "35")
+    await tick(0.1)
+    assert len(sent) == 2
+    await clean(hass)
+    assert run_state(hass, entry)["cleaned_rooms"] == ["16", "17"]
+
+
+async def test_settings_are_checked_and_shown(hass, start):
+    await start()
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "set_settings", {"charge_below": 40, "charge_until": 30}, blocking=True
+        )
+    await hass.services.async_call(DOMAIN, "set_settings", {"charge_until": 50}, blocking=True)
+    rooms = hass.states.get("sensor.vacuum_scheduler_rooms")
+    assert rooms.attributes["settings"] == {"start_now_above": 80, "charge_below": 25, "charge_until": 50}
 
 
 async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):

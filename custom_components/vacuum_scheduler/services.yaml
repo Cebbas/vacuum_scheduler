@@ -40,6 +40,35 @@ set_room_paused:
       selector:
         boolean:
 
+set_settings:
+  name: Set battery settings
+  description: When the next job starts after one is done. Leave out a field to keep it.
+  fields:
+    start_now_above:
+      description: Above this battery level, in percent, the next job starts as soon as the robot is back charging. 0 turns it off.
+      example: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    charge_below:
+      description: Below this battery level the robot charges before the next job. 0 turns it off.
+      example: 25
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    charge_until:
+      description: The battery level it charges up to first.
+      example: 35
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+
 set_zones:
   name: Set zones
   description: Replace all zones. Coordinates are two opposite corners on the vacuum's map.

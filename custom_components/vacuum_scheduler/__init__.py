@@ -42,6 +42,9 @@ from .const import (
     CYCLE_COMPLETE_TIMEOUT_SECONDS,
     CYCLE_SETTLE_SECONDS,
     CYCLE_START_GRACE_SECONDS,
+    CHARGE_TIMEOUT_SECONDS,
+    CHARGING_STATES,
+    DEFAULT_SETTINGS,
     DAILY_CHECK_HOUR,
     DEFAULT_AWAY_DELAY_MINUTES,
     DEFAULT_CLEAN_MODE,
@@ -54,6 +57,7 @@ from .const import (
     MAX_CYCLES,
     MIN_CYCLES,
     PANEL_ICON,
+    QUICK_SETTLE_SECONDS,
     PANEL_TITLE,
     PANEL_URL_PATH,
     PAUSED_GIVE_UP_SECONDS,
@@ -71,6 +75,14 @@ PLATFORMS = ["sensor"]
 
 SET_BLOCKS_SCHEMA = vol.Schema({vol.Required("profile"): cv.string, vol.Required("blocks"): list})
 SET_ROOMS_SCHEMA = vol.Schema({vol.Required("rooms"): list})
+_PERCENT = vol.All(vol.Coerce(int), vol.Range(min=0, max=100))
+SET_SETTINGS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("start_now_above"): _PERCENT,
+        vol.Optional("charge_below"): _PERCENT,
+        vol.Optional("charge_until"): _PERCENT,
+    }
+)
 SET_ROOM_PAUSED_SCHEMA = vol.Schema({vol.Required("room"): cv.string, vol.Required("paused"): cv.boolean})
 SET_ZONES_SCHEMA = vol.Schema(
     {
@@ -98,6 +110,7 @@ def _empty_data() -> dict:
         # Rooms left out of all passes: segment id -> {"since": date, "notified": bool}
         "paused": {},
         "schedules": {"normal": [], "semester": []},
+        "settings": dict(DEFAULT_SETTINGS),
         "run_state": {"date": None, "cleaned_rooms": [], "last_run": {}, "progress": {}, "last_clean": None},
     }
 
@@ -115,6 +128,7 @@ class VacuumSchedulerStore:
             # Merge so upgrades that add new keys (e.g. run_state) don't crash on old data.
             self.data = {**_empty_data(), **stored}
             self.data["run_state"] = {**_empty_data()["run_state"], **self.data["run_state"]}
+            self.data["settings"] = {**DEFAULT_SETTINGS, **self.data["settings"]}
 
     async def async_save(self) -> None:
         await self._store.async_save(self.data)
@@ -244,6 +258,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await store.async_save()
         _notify(hass)
 
+    async def handle_set_settings(call: ServiceCall) -> None:
+        settings = {**store.data["settings"], **call.data}
+        if settings["charge_below"] and settings["charge_until"] <= settings["charge_below"]:
+            raise ServiceValidationError("Charge to a higher level than the one it waits at")
+        store.data["settings"] = settings
+        await store.async_save()
+        _notify(hass)
+
     async def handle_run_block_now(call: ServiceCall) -> None:
         block = next(
             (b for b in store.data["schedules"].get(call.data["profile"], []) if b["id"] == call.data["block_id"]),
@@ -275,6 +297,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(
             DOMAIN, "set_room_paused", handle_set_room_paused, schema=SET_ROOM_PAUSED_SCHEMA
         )
+    if not hass.services.has_service(DOMAIN, "set_settings"):
+        hass.services.async_register(DOMAIN, "set_settings", handle_set_settings, schema=SET_SETTINGS_SCHEMA)
     if not hass.services.has_service(DOMAIN, "run_block_now"):
         hass.services.async_register(
             DOMAIN,
@@ -765,7 +789,9 @@ async def _apply_clean_mode(hass: HomeAssistant, entry: ConfigEntry, vacuum_enti
         _LOGGER.warning("Vacuum Scheduler: could not set mode '%s': %s", mode, err)
 
 
-async def _clean_once(hass: HomeAssistant, vacuum_entity: str, command: str, params: list) -> bool:
+async def _clean_once(
+    hass: HomeAssistant, vacuum_entity: str, command: str, params: list, start_now_above: int = 0
+) -> bool:
     """Send one segment or zone clean and follow it until the robot is done. True if it finished.
 
     `vacuum.send_command` only waits for the command to be sent, so completion has
@@ -827,6 +853,24 @@ async def _clean_once(hass: HomeAssistant, vacuum_entity: str, command: str, par
                 remaining = min(remaining, PAUSED_GIVE_UP_SECONDS)
             elif at_rest:
                 remaining = min(remaining, CYCLE_SETTLE_SECONDS)
+                quick = remaining
+                if start_now_above and not aborted:
+                    quick = min(remaining, QUICK_SETTLE_SECONDS)
+                new_state = await _next_state(quick)
+                if new_state is None and quick < remaining:
+                    battery = _battery(hass, vacuum_entity)
+                    if battery is not None and battery > start_now_above and _just_charging(hass, vacuum_entity):
+                        return True
+                    new_state = await _next_state(remaining - quick)
+                if new_state is None:
+                    if not aborted:
+                        return True
+                    _LOGGER.warning(
+                        "Vacuum Scheduler: cleaning was not completed (%s is '%s')", vacuum_entity, state
+                    )
+                    return False
+                state = new_state
+                continue
 
             new_state = await _next_state(remaining)
             if new_state is None:
@@ -864,8 +908,8 @@ async def _run_block(
         _notify(hass)
 
 
-def _progress_entity(hass: HomeAssistant, vacuum_entity: str) -> str | None:
-    """The Roborock 'cleaning progress' sensor of the same robot, in percent of the job."""
+def _device_sensor(hass: HomeAssistant, vacuum_entity: str, translation_key=None, device_class=None) -> str | None:
+    """A sensor of the same robot, found by what it is rather than by its name."""
     registry = er.async_get(hass)
     vacuum = registry.async_get(vacuum_entity)
     if vacuum is None or vacuum.device_id is None:
@@ -874,10 +918,63 @@ def _progress_entity(hass: HomeAssistant, vacuum_entity: str) -> str | None:
         (
             e.entity_id
             for e in er.async_entries_for_device(registry, vacuum.device_id)
-            if e.domain == "sensor" and e.translation_key == "clean_percent"
+            if e.domain == "sensor"
+            and (translation_key is None or e.translation_key == translation_key)
+            and (device_class is None or (e.device_class or e.original_device_class) == device_class)
         ),
         None,
     )
+
+
+def _progress_entity(hass: HomeAssistant, vacuum_entity: str) -> str | None:
+    """The Roborock 'cleaning progress' sensor, in percent of the job."""
+    return _device_sensor(hass, vacuum_entity, translation_key="clean_percent")
+
+
+def _battery(hass: HomeAssistant, vacuum_entity: str) -> int | None:
+    if sensor := _device_sensor(hass, vacuum_entity, device_class="battery"):
+        return _percent(hass.states.get(sensor))
+    vacuum = hass.states.get(vacuum_entity)
+    level = vacuum.attributes.get("battery_level") if vacuum else None
+    try:
+        return int(level)
+    except (TypeError, ValueError):
+        return None
+
+
+def _just_charging(hass: HomeAssistant, vacuum_entity: str) -> bool:
+    """True if the robot is only charging in the dock, not emptying the bin or washing the mop."""
+    sensor = _device_sensor(hass, vacuum_entity, translation_key="status")
+    state = hass.states.get(sensor) if sensor else None
+    return state is not None and state.state in CHARGING_STATES
+
+
+async def _wait_for_charge(hass: HomeAssistant, store: VacuumSchedulerStore, vacuum_entity: str) -> None:
+    """Let a nearly flat robot charge up before the next job."""
+    settings = store.data["settings"]
+    battery = _battery(hass, vacuum_entity)
+    if not settings["charge_below"] or battery is None or battery >= settings["charge_below"]:
+        return
+    sensor = _device_sensor(hass, vacuum_entity, device_class="battery")
+    watched = [sensor or vacuum_entity]
+    charged = asyncio.Event()
+
+    @callback
+    def _check(_event: Event | None = None) -> None:
+        level = _battery(hass, vacuum_entity)
+        if level is None or level >= settings["charge_until"]:
+            charged.set()
+
+    _LOGGER.info("Vacuum Scheduler: battery at %s%%, charging to %s%% first", battery, settings["charge_until"])
+    unsub = async_track_state_change_event(hass, watched, _check)
+    try:
+        _check()
+        try:
+            await asyncio.wait_for(charged.wait(), timeout=CHARGE_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            _LOGGER.warning("Vacuum Scheduler: %s didn't charge up, going on anyway", vacuum_entity)
+    finally:
+        unsub()
 
 
 def _percent(state) -> int | None:
@@ -888,7 +985,13 @@ def _percent(state) -> int | None:
 
 
 async def _clean_job(
-    hass: HomeAssistant, data: dict, vacuum_entity: str, job: dict, command: str, params: list
+    hass: HomeAssistant,
+    data: dict,
+    vacuum_entity: str,
+    job: dict,
+    command: str,
+    params: list,
+    start_now_above: int = 0,
 ) -> bool:
     """Clean one room or zone. Returns whether it finished.
 
@@ -926,7 +1029,7 @@ async def _clean_job(
     _notify(hass)
     finished = False
     try:
-        finished = await _clean_once(hass, vacuum_entity, command, params)
+        finished = await _clean_once(hass, vacuum_entity, command, params, start_now_above)
     finally:
         if unsub:
             unsub()
@@ -1032,6 +1135,7 @@ async def _run_block_jobs(
             continue
         if key in store.data["paused"]:
             continue  # Turned off since the pass started.
+        await _wait_for_charge(hass, store, vacuum_entity)
         if not first and not manual and not _house_is_empty(hass, entry):
             _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
             return False
@@ -1046,7 +1150,13 @@ async def _run_block_jobs(
         finished = False
         try:
             finished = await _clean_job(
-                hass, hass.data[DOMAIN][entry.entry_id], vacuum_entity, job, command, params(rounds)
+                hass,
+                hass.data[DOMAIN][entry.entry_id],
+                vacuum_entity,
+                job,
+                command,
+                params(rounds),
+                store.data["settings"]["start_now_above"],
             )
         finally:
             # Also when the run is cancelled because someone came home.

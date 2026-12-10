@@ -43,6 +43,16 @@ CYCLE_START_GRACE_SECONDS = 120  # command sent -> 'cleaning'
 CYCLE_COMPLETE_TIMEOUT_SECONDS = 4 * 60 * 60
 CYCLE_SETTLE_SECONDS = 5 * 60  # docked this long = done, not a mop wash/bin emptying
 PAUSED_GIVE_UP_SECONDS = 15 * 60
+# With a full battery a job is done as soon as the robot is back charging, once the
+# bin has been emptied; it's in the dock this long either way.
+QUICK_SETTLE_SECONDS = 45
+CHARGE_TIMEOUT_SECONDS = 4 * 60 * 60  # gives up waiting for the battery after this
+
+# Battery, in percent. Above START_NOW the next job goes straight away; below
+# CHARGE_BELOW the robot charges up to CHARGE_UNTIL first. 0 turns each off.
+DEFAULT_SETTINGS = {"start_now_above": 80, "charge_below": 25, "charge_until": 35}
+# What the status sensor says when the robot is just sitting in the dock.
+CHARGING_STATES = ("charging", "charging_complete", "idle")
 
 RETRY_SECONDS = 5 * 60  # vacuum busy/unavailable when a pass should start
 DAILY_CHECK_HOUR = 10  # vacation passes on days nobody leaves home, and reminders

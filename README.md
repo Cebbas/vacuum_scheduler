@@ -119,6 +119,18 @@ Kartorna hämtas från Home Assistants Roborock-integration. Går de inte att h�
 för din modell anger du i stället två motstående hörn, som kan läsas av från
 dammsugarens position.
 
+## Batteri
+
+Under fliken **Inställningar** väljer du hur batteriet styr väntan mellan rummen.
+
+- **Skicka ut direkt när batteriet är över** (80 %) – är batteriet över gränsen
+  när dammsugaren kommer tillbaka åker den vidare så fort den tömt behållaren och
+  bara laddar, i stället för att stå 5 minuter i dockan. Det läses av från
+  Roborocks sensorer *Batteri* och *Status*.
+- **Ladda först när batteriet är under** (25 %) och **Ladda upp till** (35 %) –
+  är batteriet för lågt före nästa rum eller zon väntar den i dockan tills det
+  laddats upp. Kommer någon hem under tiden avbryts passet som vanligt.
+
 ## Stänga av ett rum tillfälligt
 
 Är det mycket framme på golvet i ett rum stänger du av det under fliken **Rum**.

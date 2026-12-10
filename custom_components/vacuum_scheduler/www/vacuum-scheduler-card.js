@@ -11,6 +11,14 @@ const PROFILES = {
 const VIEWS = {
   rooms: { label: "Rum", icon: "mdi:floor-plan" },
   zones: { label: "Zoner", icon: "mdi:vector-square" },
+  settings: { label: "Inställningar", icon: "mdi:cog-outline" },
+};
+
+const DEFAULT_SETTINGS = { start_now_above: 80, charge_below: 25, charge_until: 35 };
+const SETTING_STEPS = {
+  start_now_above: [70, 80, 90, 0],
+  charge_below: [15, 20, 25, 0],
+  charge_until: [35, 50, 80, 100],
 };
 
 const DEFAULT_RESTART_AFTER = 3;
@@ -133,6 +141,8 @@ const STYLE = `
   .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .modes .chip, .steps .chip { justify-content: center; border-radius: 10px; padding: 0 8px; }
   .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .steps.four { grid-template-columns: repeat(4, 1fr); }
+  .settings { padding: 0 16px 16px; }
   .actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 20px; }
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--accent); }
   .btn.fill { background: var(--accent); color: var(--text-primary-color, #fff); }
@@ -231,6 +241,7 @@ class VacuumSchedulerCard extends HTMLElement {
     this._rooms = this._attrs("rooms_entity").rooms || [];
     this._zones = this._attrs("rooms_entity").zones || [];
     this._paused = this._attrs("rooms_entity").paused || {};
+    this._settings = { ...DEFAULT_SETTINGS, ...(this._attrs("rooms_entity").settings || {}) };
     this._blocks = {
       normal: this._attrs("normal_entity").blocks || [],
       semester: this._attrs("semester_entity").blocks || [],
@@ -312,6 +323,17 @@ class VacuumSchedulerCard extends HTMLElement {
       case "advanced":
         this._advanced = !this._advanced;
         break;
+      case "setting": {
+        const [key, value] = id.split(":");
+        const change = { [key]: Number(value) };
+        // Charging up to the level it waits at would never get anywhere.
+        if (key === "charge_below" && Number(value) && this._settings.charge_until <= Number(value)) {
+          change.charge_until = SETTING_STEPS.charge_until.find((n) => n > Number(value));
+        }
+        this._settings = { ...this._settings, ...change };
+        await this._call("vacuum_scheduler", "set_settings", change);
+        return;
+      }
       case "pause": {
         const paused = !(id in this._paused);
         await this._call("vacuum_scheduler", "set_room_paused", { room: id, paused });
@@ -768,6 +790,44 @@ class VacuumSchedulerCard extends HTMLElement {
       </section>`;
   }
 
+  _renderSettings() {
+    const settings = this._settings || DEFAULT_SETTINGS;
+    const group = (key, label, hint, disabled = () => false) => `
+      <div class="label">${label}</div>
+      <div class="steps four">${SETTING_STEPS[key]
+        .map((n) => {
+          const selected = settings[key] === n;
+          return `<button class="chip ${selected ? "selected" : ""}" data-action="setting" data-id="${key}:${n}" aria-pressed="${selected}" ${disabled(n) ? "disabled" : ""}>${n ? `${n} %` : "Av"}</button>`;
+        })
+        .join("")}</div>
+      <p class="hint">${hint}</p>`;
+    return `
+      <section>
+        <div class="box settings">
+          ${group(
+            "start_now_above",
+            "Skicka ut direkt när batteriet är över",
+            "Dammsugaren åker vidare till nästa rum så fort den tömt behållaren, i stället för att stå 5 minuter i dockan."
+          )}
+          ${group(
+            "charge_below",
+            "Ladda först när batteriet är under",
+            "Då väntar den i dockan innan nästa rum eller zon."
+          )}
+          ${
+            settings.charge_below
+              ? group(
+                  "charge_until",
+                  "Ladda upp till",
+                  "Sedan fortsätter passet där det var.",
+                  (n) => n <= settings.charge_below
+                )
+              : ""
+          }
+        </div>
+      </section>`;
+  }
+
   _renderPasses(blocks) {
     return `
       <section>
@@ -837,7 +897,15 @@ class VacuumSchedulerCard extends HTMLElement {
             )
             .join("")}
         </div>
-        ${tab === "rooms" ? this._renderRooms() : tab === "zones" ? this._renderZones() : this._renderPasses(this._blocks[tab])}
+        ${
+          tab === "rooms"
+            ? this._renderRooms()
+            : tab === "zones"
+              ? this._renderZones()
+              : tab === "settings"
+                ? this._renderSettings()
+                : this._renderPasses(this._blocks[tab])
+        }
       </div>`;
 
     if (focusKey) this.shadowRoot.querySelector(focusKey)?.focus({ preventScroll: true });
