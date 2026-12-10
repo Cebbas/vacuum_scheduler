@@ -43,6 +43,7 @@ from .const import (
     CYCLE_SETTLE_SECONDS,
     CYCLE_START_GRACE_SECONDS,
     CHARGE_TIMEOUT_SECONDS,
+    CHARGED_ENOUGH,
     CHARGING_STATES,
     DEFAULT_SETTINGS,
     DAILY_CHECK_HOUR,
@@ -111,7 +112,14 @@ def _empty_data() -> dict:
         "paused": {},
         "schedules": {"normal": [], "semester": []},
         "settings": dict(DEFAULT_SETTINGS),
-        "run_state": {"date": None, "cleaned_rooms": [], "last_run": {}, "progress": {}, "last_clean": None},
+        "run_state": {
+            "date": None,
+            "cleaned_rooms": [],
+            "cleaned_modes": {},
+            "last_run": {},
+            "progress": {},
+            "last_clean": None,
+        },
     }
 
 
@@ -140,6 +148,7 @@ class VacuumSchedulerStore:
         if run_state.get("date") != today:
             run_state["date"] = today
             run_state["cleaned_rooms"] = []
+            run_state["cleaned_modes"] = {}
             return True
         return False
 
@@ -790,7 +799,12 @@ async def _apply_clean_mode(hass: HomeAssistant, entry: ConfigEntry, vacuum_enti
 
 
 async def _clean_once(
-    hass: HomeAssistant, vacuum_entity: str, command: str, params: list, start_now_above: int = 0
+    hass: HomeAssistant,
+    vacuum_entity: str,
+    command: str,
+    params: list,
+    start_now_above: int = 0,
+    dock: dict | None = None,
 ) -> bool:
     """Send one segment or zone clean and follow it until the robot is done. True if it finished.
 
@@ -846,6 +860,9 @@ async def _clean_once(
         while True:
             remaining = deadline - hass.loop.time()
             at_rest = state in ("docked", "idle")
+            if dock is not None:
+                # Back in the dock after cleaning, only waiting to be sure it's done.
+                dock["back_in_dock"] = at_rest and not aborted
             if state == "cleaning":
                 aborted = False
             elif state in ("paused", "error"):
@@ -1005,6 +1022,7 @@ async def _clean_job(
     """
     progress_entity = _progress_entity(hass, vacuum_entity)
     rounds = job["rounds"]
+    dock: dict = {}
     best = 0  # Highest since the last start-over.
     restarts = 0
 
@@ -1029,14 +1047,38 @@ async def _clean_job(
     _notify(hass)
     finished = False
     try:
-        finished = await _clean_once(hass, vacuum_entity, command, params, start_now_above)
+        finished = await _clean_once(hass, vacuum_entity, command, params, start_now_above, dock)
     finally:
         if unsub:
             unsub()
         data["current_job"] = None
         _notify(hass)
-        job["rounds_done"] = rounds if finished else min(rounds - 1, restarts or best * rounds // 100)
+        # Someone came home while it was already back in the dock after cleaning:
+        # that's done if it's only charging there, and not so low that it may have
+        # come back to charge halfway. Without the status sensor a mop wash looks
+        # the same, so it isn't counted then.
+        battery = _battery(hass, vacuum_entity)
+        done_anyway = (
+            dock.get("back_in_dock")
+            and _just_charging(hass, vacuum_entity)
+            and (battery is None or battery > CHARGED_ENOUGH)
+        )
+        job["rounds_done"] = (
+            rounds if finished or done_anyway else min(rounds - 1, restarts or best * rounds // 100)
+        )
     return finished
+
+
+def _cleaned_today(run_state: dict, key: str, mode: str) -> bool:
+    """Whether a room or zone was already cleaned today the way this pass would.
+
+    Mopping after vacuuming isn't the same job twice; both at once covers either.
+    """
+    if key not in run_state["cleaned_rooms"]:
+        return False
+    # Cleaned by a version that didn't keep the mode: take it as done.
+    done = set(run_state["cleaned_modes"].get(key, ["vacuum_mop"]))
+    return mode in done or "vacuum_mop" in done or (mode == "vacuum_mop" and {"vacuum", "mop"} <= done)
 
 
 def _block_jobs(
@@ -1131,7 +1173,7 @@ async def _run_block_jobs(
         store.ensure_today()
         job_date = run_state["date"]
         done = progress["done"].get(key, 0)
-        if done >= cycles or (not manual and key in run_state["cleaned_rooms"]):
+        if done >= cycles or (not manual and _cleaned_today(run_state, key, mode)):
             continue
         if key in store.data["paused"]:
             continue  # Turned off since the pass started.
@@ -1147,9 +1189,8 @@ async def _run_block_jobs(
         rounds = cycles - done
         _LOGGER.info("Vacuum Scheduler: block %s, cleaning %s, %d round(s)", block["id"], key, rounds)
         job = {"key": key, "rounds": rounds, "percent": None, "rounds_done": 0}
-        finished = False
         try:
-            finished = await _clean_job(
+            await _clean_job(
                 hass,
                 hass.data[DOMAIN][entry.entry_id],
                 vacuum_entity,
@@ -1164,19 +1205,20 @@ async def _run_block_jobs(
                 progress["done"][key] = done + job["rounds_done"]
                 if keep_progress:
                     run_state["progress"][block["id"]] = progress
-                    await store.async_save()
-                    _notify(hass)
-                if not finished:
+                if job["rounds_done"] < rounds:
                     _LOGGER.info(
                         "Vacuum Scheduler: %s stopped after %d of %d round(s)", key, job["rounds_done"], rounds
                     )
-        if not finished:
+                else:
+                    # A job that ran past midnight belongs to the day it started.
+                    store.ensure_today()
+                if job["rounds_done"] == rounds and run_state["date"] == job_date:
+                    run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
+                    run_state["cleaned_modes"][key] = sorted({*run_state["cleaned_modes"].get(key, []), mode})
+                await store.async_save()
+                _notify(hass)
+        if job["rounds_done"] < rounds:
             return False
-        # A job that ran past midnight belongs to the day it started.
-        store.ensure_today()
-        if run_state["date"] == job_date:
-            run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
-            await store.async_save()
 
     if keep_progress:
         run_state["last_run"][block["id"]] = progress["started"]

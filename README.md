@@ -76,8 +76,9 @@ det var: färdiga rum hoppas över, och i rummet som avbröts körs de varv som 
 kvar. Hur många varv den hann räknas ut från Roborocks sensor *Städförlopp*
 (procent), och avrundas nedåt så att inget varv hoppas över. Utan den sensorn
 görs rummet om med alla sina varv. Panelen visar vilket rum som städas och hur
-långt det har kommit. Det
-gäller även om ni inte går förrän nästa dag. Pass som du startat själv avbryts
+långt det har kommit. Kommer någon hem när dammsugaren redan är tillbaka i
+dockan och bara laddar räknas rummet som klart. Det gäller även om ni inte går
+förrän nästa dag. Pass som du startat själv avbryts
 inte.
 
 Vill du att dammsugaren ska köra klart det pågående rummet i stället stänger du
@@ -179,7 +180,8 @@ data:
   som klart. Måste den ladda mitt i ett rum tolkas det däremot som att rummet är
   klart.
 - **En gång per dag** – varje pass körs högst en gång per dag, och ett rum som
-  redan städats under dagen hoppas över i senare pass.
+  redan städats på samma sätt under dagen hoppas över i senare pass. Ett
+  moppass körs alltså även om rummet redan dammsugits, och tvärtom.
 - **Avbrutna pass** – fortsätter med det som är kvar nästa gång huset är tomt.
   Är det en ny dag görs resten från igår först, och sedan dagens pass för de rum
   som inte redan städats under dagen. Panelen visar vad som är kvar. Har

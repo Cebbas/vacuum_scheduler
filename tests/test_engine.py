@@ -338,6 +338,40 @@ async def test_settings_are_checked_and_shown(hass, start):
     assert rooms.attributes["settings"] == {"start_now_above": 80, "charge_below": 25, "charge_until": 50}
 
 
+@pytest.mark.parametrize(
+    ("status", "battery", "counted"),
+    [("charging", "90", True), ("washing_the_mop", "90", False), ("charging", "20", False)],
+)
+async def test_coming_home_after_it_docked_counts_the_job(
+    hass, start, sent, progress_sensor, slow_settle, status, battery, counted
+):
+    entry = await start([block("a", ["16", "17"], cycles=3)])
+    await hass.services.async_call(DOMAIN, "set_settings", {"start_now_above": 0, "charge_below": 0}, blocking=True)
+    await leave(hass)
+    hass.states.async_set(STATUS, status)
+    hass.states.async_set(BATTERY, battery)
+    await robot(hass, "cleaning", "returning", "docked")
+    hass.states.async_set(HOME, "1")
+    await tick(0.1)
+    assert run_state(hass, entry)["cleaned_rooms"] == (["16"] if counted else [])
+    hass.states.async_set(STATUS, "charging")
+    hass.states.async_set(BATTERY, "100")
+    sent.clear()
+    await leave(hass)
+    assert segments(sent) == ([[17]] if counted else [[16]])
+
+
+async def test_mopping_after_vacuuming_the_same_day(hass, start, sent):
+    entry = await start([block("a", ["16"]), block("b", ["16"], mode="mop"), block("c", ["16"])])
+    await leave(hass)
+    await clean(hass)
+    await clean(hass)
+    await tick(0.1)
+    # The second vacuum pass is skipped: that's already done today.
+    assert segments(sent) == [[16], [16]]
+    assert run_state(hass, entry)["cleaned_modes"] == {"16": ["mop", "vacuum"]}
+
+
 async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
     await start([block("a", ["16", "17"])])
     await leave(hass)

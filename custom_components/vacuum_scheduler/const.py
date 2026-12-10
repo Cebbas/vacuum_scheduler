@@ -46,6 +46,8 @@ PAUSED_GIVE_UP_SECONDS = 15 * 60
 # With a full battery a job is done as soon as the robot is back charging, once the
 # bin has been emptied; it's in the dock this long either way.
 QUICK_SETTLE_SECONDS = 45
+# Back in the dock with less than this, it may only have come back to charge halfway.
+CHARGED_ENOUGH = 30
 CHARGE_TIMEOUT_SECONDS = 4 * 60 * 60  # gives up waiting for the battery after this
 
 # Battery, in percent. Above START_NOW the next job goes straight away; below
