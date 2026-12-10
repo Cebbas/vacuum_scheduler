@@ -72,11 +72,12 @@ Kräver Home Assistant 2024.7 eller senare.
 Den **bygger och sparar pass, och kör dem ett i taget när huset varit tomt
 tillräckligt länge**. Kommer någon hem mitt i ett pass avbryts städningen och
 dammsugaren åker till dockan. Nästa gång huset varit tomt fortsätter passet där
-det var: färdiga rum och varv hoppas över, och rummet som avbröts görs om. Det
+det var: färdiga rum hoppas över, och rummet som avbröts görs om med alla sina
+varv. Det
 gäller även om ni inte går förrän nästa dag. Pass som du startat själv avbryts
 inte.
 
-Vill du att dammsugaren ska köra klart det pågående varvet i stället stänger du
+Vill du att dammsugaren ska köra klart det pågående rummet i stället stänger du
 av **Avbryt och åk till dockan när någon kommer hem** under Konfigurera.
 
 Egna automationer som pausar eller återupptar dammsugaren vid hemkomst behövs
@@ -119,7 +120,7 @@ dammsugarens position.
 
 Är det mycket framme på golvet i ett rum stänger du av det under fliken **Rum**.
 Det hoppas då över i alla pass, även med **Kör nu**, tills du slår på det igen.
-Stängs rummet av medan det städas körs det pågående varvet klart. Zoner påverkas
+Stängs rummet av medan det städas körs det klart. Zoner påverkas
 inte, så ta bort en zon i rummet ur passet om den också ska hoppas över.
 
 När ett rum varit avstängt i 3 dagar kommer en notis klockan 10. Den visas i Home
@@ -156,8 +157,9 @@ data:
 
 ## Så fungerar passen
 
-- **Ett rum i taget** – varje rum, zon och varv körs för sig, så att det går att
-  fortsätta efter ett avbrott. Nästa startar först när dammsugaren stått i dockan
+- **Ett rum i taget** – varje rum och zon körs för sig, så att det går att
+  fortsätta efter ett avbrott. Alla varv i ett rum eller en zon görs i ett svep,
+  som när du väljer 1–3 varv i Roborock-appen, utan att åka till dockan emellan. Nästa startar först när dammsugaren stått i dockan
   i 5 minuter. Korta dockningar för mopptvätt eller tömning räknas alltså inte
   som klart. Måste den ladda mitt i ett rum tolkas det däremot som att rummet är
   klart.

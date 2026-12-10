@@ -77,7 +77,15 @@ def sent(hass):
 
 
 def segments(sent):
-    return [c.data["params"] for c in sent]
+    """What each command cleaned: the room ids, or a zone's corners, without the rounds."""
+    return [
+        p[0]["segments"] if isinstance(p[0], dict) else [c[:4] for c in p]
+        for p in (c.data["params"] for c in sent)
+    ]
+
+
+def rounds(sent):
+    return [p[0]["repeat"] if isinstance(p[0], dict) else p[0][4] for p in (c.data["params"] for c in sent)]
 
 
 async def tick(seconds=0.02):
@@ -138,19 +146,20 @@ async def test_interrupted_pass_continues_where_it_was(hass, start, sent):
     entry = await start([block("a", ["16", "17"], cycles=2)])
     await leave(hass)
     await clean(hass)
-    await clean(hass)
-    await clean(hass)
-    assert segments(sent) == [[16], [16], [17], [17]]
+    # Both rounds in one command, without going back to the dock in between.
+    assert segments(sent) == [[16], [17]]
+    assert rounds(sent) == [2, 2]
     await interrupt(hass)
     status = hass.states.get("sensor.vacuum_scheduler_status")
     assert status.attributes["remaining"] == {"a": ["17"]}
 
-    # Progress survives a restart, and only the last cycle is left.
+    # Progress survives a restart. The interrupted room is done over, all rounds.
     assert await hass.config_entries.async_reload(entry.entry_id)
     sent.clear()
     await leave(hass)
     await clean(hass)
     assert segments(sent) == [[17]]
+    assert rounds(sent) == [2]
     assert run_state(hass, entry)["progress"] == {}
     assert run_state(hass, entry)["last_run"] == {"a": run_state(hass, entry)["date"]}
 
@@ -182,8 +191,15 @@ async def test_manual_run_leaves_progress_alone(hass, start, sent):
     assert run_state(hass, entry)["progress"] == {"a": {"started": saved["started"], "done": {"16": 1}}}
 
 
+async def test_rounds_left_from_an_older_version_are_finished(hass, start, sent):
+    entry = await start([block("a", ["16"], cycles=3)])
+    run_state(hass, entry)["progress"] = {"a": {"started": run_state(hass, entry)["date"], "done": {"16": 1}}}
+    await leave(hass)
+    assert rounds(sent) == [2]
+
+
 async def test_dock_visit_mid_job_is_not_completion(hass, start, sent):
-    await start([block("a", ["16"], cycles=2)])
+    await start([block("a", ["16", "17"])])
     await leave(hass)
     await robot(hass, "cleaning", "returning", "docked", "cleaning")
     await tick(0.1)
@@ -326,12 +342,12 @@ async def test_clean_mode_select_is_preferred(hass, start, sent, mode, expected)
     assert len(sent) == 1
 
 
-async def test_clean_mode_is_set_again_every_cycle(hass, start, sent):
+async def test_clean_mode_is_set_again_every_job(hass, start, sent):
     """The robot can go back to its own mode after a job; set it before each one."""
     select_calls = async_mock_service(hass, "select", "select_option")
     options = {"options": ["vacuum", "vac_and_mop", "mop", "custom"]}
     hass.states.async_set("select.mode", "vac_and_mop", options)
-    await start([block("a", ["16"], cycles=2)], clean_mode_entity="select.mode")
+    await start([block("a", ["16", "17"])], clean_mode_entity="select.mode")
     await leave(hass)
     assert len(sent) == 1
     hass.states.async_set("select.mode", "vac_and_mop", options)
@@ -389,13 +405,14 @@ async def set_helper(hass, entity_id, value):
 
 
 async def test_rooms_then_zones(hass, start, sent):
-    entry = await start([{**block("a", ["16"]), "zones": ["z1", "deleted"]}])
+    entry = await start([{**block("a", ["16"], cycles=3), "zones": ["z1", "deleted"]}])
     await hass.services.async_call(DOMAIN, "set_zones", {"zones": [ZONE]}, blocking=True)
     await leave(hass)
     await robot(hass, "cleaning", "returning", "docked")
     await tick(0.1)
     assert [c.data["command"] for c in sent] == ["app_segment_clean", "app_zoned_clean"]
-    assert sent[1].data["params"] == [[24000, 25000, 26000, 27000, 1]]
+    assert sent[0].data["params"] == [{"segments": [16], "repeat": 3}]
+    assert sent[1].data["params"] == [[24000, 25000, 26000, 27000, 3]]
 
     # Interrupted during the zone: the finished room isn't cleaned again.
     await robot(hass, "cleaning", "paused", "docked")
@@ -588,9 +605,9 @@ async def test_room_paused_during_the_pass(hass, start, sent):
     await robot(hass, "returning", "docked")
     await tick(0.1)
     await clean(hass)
-    await clean(hass)
-    assert segments(sent) == [[16], [17], [17]]
-    assert run_state(hass, entry)["cleaned_rooms"] == ["17"]
+    # The room being cleaned is finished; the robot already has all its rounds.
+    assert segments(sent) == [[16], [17]]
+    assert run_state(hass, entry)["cleaned_rooms"] == ["16", "17"]
 
 
 async def test_reminder_about_paused_room(hass, start):

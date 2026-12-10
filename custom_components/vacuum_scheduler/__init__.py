@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -863,8 +864,11 @@ async def _run_block(
 
 def _block_jobs(
     store: VacuumSchedulerStore, block: dict, current_map: int | None = None
-) -> dict[str, tuple[str, list]]:
+) -> dict[str, tuple[str, Callable[[int], list]]]:
     """One vacuum command per room and zone, so that finished ones can be ticked off.
+
+    The params are a function of the number of rounds: the robot does them all in one
+    go, without going back to the dock in between.
 
     Rooms that are turned off are left out. With current_map, zones drawn on another floor are left out: the robot would
     take their coordinates to be on the floor it's on.
@@ -876,10 +880,14 @@ def _block_jobs(
         if current_map is None or z.get("map") in (None, current_map)
     }
     return {
-        **{r: ("app_segment_clean", [int(r)]) for r in block.get("rooms", []) if r in known_rooms},
+        **{
+            r: ("app_segment_clean", lambda n, r=r: [{"segments": [int(r)], "repeat": n}])
+            for r in block.get("rooms", [])
+            if r in known_rooms
+        },
         **{
             # Zones share the bookkeeping with rooms, whose ids are plain numbers.
-            f"zone:{z}": ("app_zoned_clean", [[*zone_coords[z], 1]])
+            f"zone:{z}": ("app_zoned_clean", lambda n, c=zone_coords[z]: [[*c, n]])
             for z in block.get("zones", [])
             if z in zone_coords
         },
@@ -948,31 +956,30 @@ async def _run_block_jobs(
         done = progress["done"].get(key, 0)
         if done >= cycles or (not manual and key in run_state["cleaned_rooms"]):
             continue
-        for cycle in range(done, cycles):
-            if key in store.data["paused"]:
-                break  # Turned off since the pass started.
-            if not first and not manual and not _house_is_empty(hass, entry):
-                _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
-                return False
-            # Every time: the robot can fall back to its own mode after a job.
-            await _apply_clean_mode(hass, entry, vacuum_entity, mode)
-            first = False
-            _LOGGER.info(
-                "Vacuum Scheduler: block %s, cleaning %s, cycle %d of %d", block["id"], key, cycle + 1, cycles
-            )
-            if not await _clean_once(hass, vacuum_entity, command, params):
-                return False
-            progress["done"][key] = cycle + 1
-            if keep_progress:
-                run_state["progress"][block["id"]] = progress
-                await store.async_save()
-                _notify(hass)
-        else:
-            # A job that ran past midnight belongs to the day it started.
-            store.ensure_today()
-            if run_state["date"] == job_date:
-                run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
-                await store.async_save()
+        if key in store.data["paused"]:
+            continue  # Turned off since the pass started.
+        if not first and not manual and not _house_is_empty(hass, entry):
+            _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
+            return False
+        # Every time: the robot can fall back to its own mode after a job.
+        await _apply_clean_mode(hass, entry, vacuum_entity, mode)
+        first = False
+        # All rounds in one command. Stopped halfway, the robot doesn't say how many
+        # rounds it got through, so the room is done over with all of them.
+        rounds = cycles - done
+        _LOGGER.info("Vacuum Scheduler: block %s, cleaning %s, %d round(s)", block["id"], key, rounds)
+        if not await _clean_once(hass, vacuum_entity, command, params(rounds)):
+            return False
+        progress["done"][key] = cycles
+        if keep_progress:
+            run_state["progress"][block["id"]] = progress
+            await store.async_save()
+            _notify(hass)
+        # A job that ran past midnight belongs to the day it started.
+        store.ensure_today()
+        if run_state["date"] == job_date:
+            run_state["cleaned_rooms"] = sorted({*run_state["cleaned_rooms"], key})
+            await store.async_save()
 
     if keep_progress:
         run_state["last_run"][block["id"]] = progress["started"]
