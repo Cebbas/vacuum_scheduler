@@ -701,7 +701,7 @@ async def test_coming_home_sends_vacuum_to_dock(hass, start, sent, stops, helper
 async def test_dock_is_tried_again_when_it_fails(hass, start, sent):
     calls = []
 
-    def _return(call):
+    async def _return(call):
         calls.append(call.service)
         if len(calls) == 1:
             raise HomeAssistantError("Error while calling APP_CHARGE")
