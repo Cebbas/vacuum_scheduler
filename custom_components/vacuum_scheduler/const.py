@@ -67,3 +67,7 @@ PANEL_ICON = "mdi:robot-vacuum-variant"
 STATIC_URL_BASE = "/vacuum_scheduler_frontend"
 CARD_FILENAME = "vacuum-scheduler-card.js"
 CARD_ELEMENT_NAME = "vacuum-scheduler-card"
+
+# Sending the robot home right after stopping it can fail: tries, and seconds between.
+DOCK_ATTEMPTS = 4
+DOCK_RETRY_SECONDS = 10

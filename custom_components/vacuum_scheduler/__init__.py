@@ -59,6 +59,8 @@ from .const import (
     MIN_CYCLES,
     PANEL_ICON,
     QUICK_SETTLE_SECONDS,
+    DOCK_ATTEMPTS,
+    DOCK_RETRY_SECONDS,
     PANEL_TITLE,
     PANEL_URL_PATH,
     PAUSED_GIVE_UP_SECONDS,
@@ -654,11 +656,23 @@ def _stop_run(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await asyncio.wait([task])
         # Stop first, also when docked: a robot that's only in to wash its mop
         # would otherwise go out again and finish the job.
-        for service in ("stop", "return_to_base"):
+        try:
+            await hass.services.async_call("vacuum", "stop", {"entity_id": vacuum_entity}, blocking=True)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Vacuum Scheduler: vacuum.stop failed: %s", err)
+        # Right after stop the robot can refuse to go home, so try again a few times.
+        for attempt in range(DOCK_ATTEMPTS):
+            if attempt:
+                await asyncio.sleep(DOCK_RETRY_SECONDS)
+                state = hass.states.get(vacuum_entity)
+                if state is not None and state.state in ("returning", "docked"):
+                    return
             try:
-                await hass.services.async_call("vacuum", service, {"entity_id": vacuum_entity}, blocking=True)
+                await hass.services.async_call(
+                    "vacuum", "return_to_base", {"entity_id": vacuum_entity}, blocking=True
+                )
             except HomeAssistantError as err:
-                _LOGGER.warning("Vacuum Scheduler: vacuum.%s failed: %s", service, err)
+                _LOGGER.warning("Vacuum Scheduler: vacuum.return_to_base failed: %s", err)
 
     hass.async_create_task(_stop(), "vacuum_scheduler stop pass")
 

@@ -1,3 +1,4 @@
+from homeassistant.exceptions import HomeAssistantError
 """Tests for when passes run, and what counts as a finished pass."""
 import asyncio
 from datetime import timedelta
@@ -41,6 +42,7 @@ def _setup(enable_custom_integrations):
         patch.object(vs, "CYCLE_SETTLE_SECONDS", 0.05),
         patch.object(vs, "PAUSED_GIVE_UP_SECONDS", 0.05),
         patch.object(vs, "CYCLE_START_GRACE_SECONDS", 0.3),
+        patch.object(vs, "DOCK_RETRY_SECONDS", 0.05),
     ):
         yield
 
@@ -694,6 +696,28 @@ async def test_coming_home_sends_vacuum_to_dock(hass, start, sent, stops, helper
     hass.states.async_set(KIDS, "off")
     await leave(hass)
     assert segments(sent) == [[16], [16]]
+
+
+async def test_dock_is_tried_again_when_it_fails(hass, start, sent):
+    calls = []
+
+    def _return(call):
+        calls.append(call.service)
+        if len(calls) == 1:
+            raise HomeAssistantError("Error while calling APP_CHARGE")
+        hass.states.async_set(VACUUM, "returning", hass.states.get(VACUUM).attributes)
+
+    hass.services.async_register("vacuum", "stop", lambda call: None)
+    hass.services.async_register("vacuum", "return_to_base", _return)
+    await start([block("a", ["16"])])
+    await leave(hass)
+    await robot(hass, "cleaning")
+    hass.states.async_set(HOME, "1")
+    await robot(hass, "idle")
+    await tick(0.1)
+    assert calls == ["return_to_base", "return_to_base"]
+    await tick(0.2)
+    assert len(calls) == 2
 
 
 async def test_tracker_dropout_does_not_stop_vacuum(hass, start, sent, stops):
