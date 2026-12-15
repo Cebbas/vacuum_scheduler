@@ -143,6 +143,9 @@ När ett rum varit avstängt i 3 dagar kommer en notis klockan 10. Den visas i H
 Assistant, och på mobilen om du väljer den under **Konfigurera → Skicka även
 notiser till**. Samma val gäller notisen när dammsugaren rapporterar fel.
 
+När dagens schema är klart kommer en notis, en gång om dagen. Går alla hemifrån
+igen senare och bara det som städas först varje gång körs, kommer ingen notis.
+
 ## Avancerat i ett pass
 
 Öppna passet och tryck **Avancerat**:

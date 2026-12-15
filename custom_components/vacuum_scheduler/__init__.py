@@ -120,6 +120,8 @@ def _empty_data() -> dict:
             "cleaned_modes": {},
             # Rooms and zones done since everyone last left, for "first, every time".
             "away_cleaned": [],
+            # The day the "all done for today" notice was sent, so it's sent once.
+            "done_notified": None,
             "last_run": {},
             "progress": {},
             "last_clean": None,
@@ -753,11 +755,30 @@ async def _run_active_profile(hass: HomeAssistant, entry: ConfigEntry, store: Va
                     return
             # Looked up again each time: finishing what was left from an earlier day
             # makes the same pass due for today.
+            ran_schedule = False
             while _house_is_empty(hass, entry) and (block := _next_block(entry, store, profile)):
+                ran_schedule = True
                 if not await _run_block(hass, entry, store, block):
                     # Interrupted or failed: it continues the next time the house is
                     # empty, so don't start anything else now.
                     return
+            # Only when the day's passes got finished now: not after a later run that
+            # only did what's cleaned first every time everyone leaves.
+            run_state = store.data["run_state"]
+            if (
+                ran_schedule
+                and _next_block(entry, store, profile) is None
+                and run_state["done_notified"] != run_state["date"]
+            ):
+                run_state["done_notified"] = run_state["date"]
+                await store.async_save()
+                await _send_notice(
+                    hass,
+                    entry,
+                    f"vacuum_scheduler_done_{entry.entry_id}",
+                    "Städningen är klar",
+                    "Dagens dammsugarschema är klart.",
+                )
         finally:
             data["run_task"] = None
 

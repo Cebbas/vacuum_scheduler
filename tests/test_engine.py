@@ -970,3 +970,34 @@ async def test_starts_over_after_days_without_cleaning(hass, start, sent, idle_d
     assert segments(sent) == [expected]
     await robot(hass, "cleaning")
     assert state["last_clean"] == days_ago(0)
+
+
+def done_notices(created):
+    return [c for c in created if c.data["notification_id"].startswith("vacuum_scheduler_done_")]
+
+
+async def test_notice_when_the_days_schedule_is_done_but_not_for_each_time_runs(hass, start, sent):
+    created = async_mock_service(hass, "persistent_notification", "create")
+    await start([{**block("a", ["16", "17"]), "first_each_time": ["17"]}])
+    await leave(hass)
+    await clean(hass)
+    assert done_notices(created) == []
+    await clean(hass)
+    assert len(done_notices(created)) == 1
+
+    # Leaving again later only cleans the room by the door, without a notice.
+    hass.states.async_set(HOME, "1")
+    await hass.async_block_till_done()
+    await leave(hass)
+    await clean(hass)
+    assert segments(sent) == [[17], [16], [17]]
+    assert len(done_notices(created)) == 1
+
+
+async def test_no_done_notice_when_the_pass_is_interrupted(hass, start, sent):
+    created = async_mock_service(hass, "persistent_notification", "create")
+    await start([block("a", ["16", "17"])])
+    await leave(hass)
+    await clean(hass)
+    await interrupt(hass)
+    assert done_notices(created) == []
