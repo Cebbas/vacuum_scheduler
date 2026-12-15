@@ -205,6 +205,9 @@ data:
 - **Läge** – valt läge ställs in på dammsugaren innan passet startar, via
   Städläge eller moppintensitet och sugeffekt. Är ingen av entiteterna vald
   körs pass med mopp med dammsugarens aktuella inställningar och en varning loggas.
+- **Sugkraft, moppintensitet och moppläge** – väljs per pass bland det
+  dammsugaren erbjuder och ställs in före varje rum. "Som i appen" låter
+  dammsugarens egen inställning vara.
 - **Felnotis** – går dammsugaren in i `error` skapas en notis i Home Assistant.
 
 ## Att verifiera på din egen maskin

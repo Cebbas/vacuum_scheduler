@@ -30,6 +30,19 @@ const MODES = {
   vacuum_mop: { label: "Bägge", icon: "mdi:broom" },
 };
 
+// The robot's own settings a pass can choose; unset leaves them as they are.
+const CLEAN_SETTINGS = {
+  suction: { label: "Sugkraft", for: ["vacuum", "vacuum_mop"] },
+  water: { label: "Moppintensitet", for: ["mop", "vacuum_mop"] },
+  mop_route: { label: "Moppläge", for: ["mop", "vacuum_mop"] },
+};
+const OPTION_LABELS = {
+  quiet: "Tyst", balanced: "Balanserad", turbo: "Turbo", max: "Max", max_plus: "Max+", gentle: "Skonsam",
+  mild: "Låg", low: "Låg", standard: "Standard", moderate: "Medel", medium: "Medel", intense: "Hög", high: "Hög",
+  deep: "Noggrann", deep_plus: "Extra noggrann", fast: "Snabb",
+};
+const optionLabel = (o) => OPTION_LABELS[o] || o.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+
 const VACUUM_STATES = {
   cleaning: "Städar",
   docked: "I dockan",
@@ -472,6 +485,11 @@ class VacuumSchedulerCard extends HTMLElement {
       case "mode":
         this._updateBlock(() => ({ mode: id }));
         return;
+      case "setting-pick": {
+        const [key, value] = id.split(":");
+        this._updateBlock(() => ({ [key]: value || null }));
+        return;
+      }
       case "zone-new":
         this._draft = { id: uid(), name: "", coords: ["", "", "", ""] };
         this._error = "";
@@ -836,7 +854,12 @@ class VacuumSchedulerCard extends HTMLElement {
     const name = this._blockName(block);
     const off = this._blockName({ rooms: (block.rooms || []).filter((id) => id in this._paused) });
     const meta = [
-      mode.label,
+      [
+        mode.label,
+        ...Object.keys(CLEAN_SETTINGS)
+          .filter((key) => block[key] && CLEAN_SETTINGS[key].for.includes(block.mode || "vacuum"))
+          .map((key) => optionLabel(block[key]).toLowerCase()),
+      ].join(", "),
       `${cycles} varv`,
       running ? "Körs nu" : this._lastRun(block),
       off && `Avstängt: ${off}`,
@@ -878,6 +901,7 @@ class VacuumSchedulerCard extends HTMLElement {
           <div class="modes">${Object.entries(MODES)
             .map(([key, m]) => chip("mode", key, m.label, m === mode, m.icon))
             .join("")}</div>
+          ${this._renderCleanSettings(block, chip)}
           <div class="label">Antal varv</div>
           <div class="steps">${Array.from({ length: MAX_CYCLES - MIN_CYCLES + 1 }, (_, i) => i + MIN_CYCLES)
             .map((n) => chip("cycles", n, n, n === cycles))
@@ -909,6 +933,21 @@ class VacuumSchedulerCard extends HTMLElement {
             : ""
         }
       </div>`;
+  }
+
+  _renderCleanSettings(block, chip) {
+    const options = this._status().clean_options || {};
+    const mode = block.mode || "vacuum";
+    return Object.entries(CLEAN_SETTINGS)
+      .filter(([key, setting]) => setting.for.includes(mode) && options[key]?.length)
+      .map(
+        ([key, setting]) => `
+          <div class="label">${setting.label}</div>
+          <div class="chips">${[["", "Som i appen"], ...options[key].map((o) => [o, optionLabel(o)])]
+            .map(([value, label]) => chip("setting-pick", `${key}:${value}`, label, (block[key] || "") === value))
+            .join("")}</div>`
+      )
+      .join("");
   }
 
   _renderZoneForm() {

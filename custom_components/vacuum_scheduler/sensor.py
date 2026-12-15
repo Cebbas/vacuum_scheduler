@@ -12,6 +12,7 @@ from . import (
     _device_sensor,
     _entry_value,
     _held_by,
+    clean_options,
     map_image_entity,
     remaining_jobs,
 )
@@ -123,6 +124,7 @@ class VacuumSchedulerStatusSensor(SensorEntity):
             "battery_entity": _device_sensor(self.hass, vacuum, device_class="battery") if vacuum else None,
             "robot_status_entity": _device_sensor(self.hass, vacuum, translation_key="status") if vacuum else None,
             "map_entity": map_image_entity(self.hass, vacuum),
+            "clean_options": clean_options(self.hass, self._entry),
             "active_profile": _active_profile(self.hass, self._entry),
             "held_by": _held_by(self.hass, self._entry),
             "current_block": self._data["current_block"],

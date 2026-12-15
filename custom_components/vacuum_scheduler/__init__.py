@@ -918,6 +918,55 @@ async def _apply_clean_mode(hass: HomeAssistant, entry: ConfigEntry, vacuum_enti
         _LOGGER.warning("Vacuum Scheduler: could not set mode '%s': %s", mode, err)
 
 
+def _setting_entities(hass: HomeAssistant, entry: ConfigEntry, vacuum_entity: str) -> dict[str, str | None]:
+    """The robot's selects for the mop settings a pass can choose."""
+    return {
+        "water": _entry_value(entry, CONF_MOP_INTENSITY_ENTITY)
+        or _device_sensor(hass, vacuum_entity, translation_key="mop_intensity", domain="select"),
+        "mop_route": _device_sensor(hass, vacuum_entity, translation_key="mop_mode", domain="select"),
+    }
+
+
+def clean_options(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, list[str]]:
+    """What the robot offers for suction, mop intensity and mop mode, for the panel."""
+    vacuum_entity = _entry_value(entry, CONF_VACUUM_ENTITY)
+    if not vacuum_entity:
+        return {}
+
+    def real(options) -> list[str]:
+        return [o for o in options or [] if not o.startswith(("off", "custom"))]
+
+    vacuum = hass.states.get(vacuum_entity)
+    options = {"suction": real(vacuum.attributes.get("fan_speed_list")) if vacuum else []}
+    for key, entity_id in _setting_entities(hass, entry, vacuum_entity).items():
+        state = hass.states.get(entity_id) if entity_id else None
+        options[key] = real(state.attributes.get("options")) if state else []
+    return {key: values for key, values in options.items() if values}
+
+
+async def _apply_clean_settings(
+    hass: HomeAssistant, entry: ConfigEntry, vacuum_entity: str, block: dict, mode: str
+) -> None:
+    """Suction, mop intensity and mop mode chosen for the pass. Unset ones are left as they are."""
+    calls: list[tuple[str, str, dict]] = []
+    vacuum = hass.states.get(vacuum_entity)
+    suction = block.get("suction")
+    if mode != "mop" and suction and vacuum:
+        if suction in (vacuum.attributes.get("fan_speed_list") or []) and suction != vacuum.attributes.get("fan_speed"):
+            calls.append(("vacuum", "set_fan_speed", {"entity_id": vacuum_entity, "fan_speed": suction}))
+    if mode != "vacuum":
+        for key, entity_id in _setting_entities(hass, entry, vacuum_entity).items():
+            state = hass.states.get(entity_id) if entity_id else None
+            option = block.get(key)
+            if state and option and option in (state.attributes.get("options") or []) and option != state.state:
+                calls.append(("select", "select_option", {"entity_id": entity_id, "option": option}))
+    for domain, service, data in calls:
+        try:
+            await hass.services.async_call(domain, service, data, blocking=True)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Vacuum Scheduler: could not set %s: %s", data, err)
+
+
 async def _clean_once(
     hass: HomeAssistant,
     vacuum_entity: str,
@@ -1045,8 +1094,10 @@ async def _run_block(
         _notify(hass)
 
 
-def _device_sensor(hass: HomeAssistant, vacuum_entity: str, translation_key=None, device_class=None) -> str | None:
-    """A sensor of the same robot, found by what it is rather than by its name."""
+def _device_sensor(
+    hass: HomeAssistant, vacuum_entity: str, translation_key=None, device_class=None, domain="sensor"
+) -> str | None:
+    """A sensor (or other entity) of the same robot, found by what it is rather than by its name."""
     registry = er.async_get(hass)
     vacuum = registry.async_get(vacuum_entity)
     if vacuum is None or vacuum.device_id is None:
@@ -1055,7 +1106,7 @@ def _device_sensor(hass: HomeAssistant, vacuum_entity: str, translation_key=None
         (
             e.entity_id
             for e in er.async_entries_for_device(registry, vacuum.device_id)
-            if e.domain == "sensor"
+            if e.domain == domain
             and (translation_key is None or e.translation_key == translation_key)
             and (device_class is None or (e.device_class or e.original_device_class) == device_class)
         ),
@@ -1332,6 +1383,7 @@ async def _run_block_jobs(
             return False
         # Every time: the robot can fall back to its own mode after a job.
         await _apply_clean_mode(hass, entry, vacuum_entity, mode)
+        await _apply_clean_settings(hass, entry, vacuum_entity, block, mode)
         first = False
         # All rounds in one command. Stopped halfway, the rounds it got through are
         # counted from how far into the job it was, and the rest are done next time.

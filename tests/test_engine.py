@@ -536,6 +536,34 @@ async def test_clean_mode_is_set_again_every_job(hass, start, sent):
     assert [c.data["option"] for c in select_calls] == ["vacuum", "vacuum"]
 
 
+async def test_pass_sets_its_suction_and_mop_settings(hass, start, sent):
+    calls = async_mock_service(hass, "vacuum", "set_fan_speed")
+    selects = async_mock_service(hass, "select", "select_option")
+    hass.states.async_set("select.mode", "vac_and_mop", {"options": ["vacuum", "vac_and_mop", "mop", "custom"]})
+    hass.states.async_set(MOP, "low", {"options": ["off", "low", "medium", "custom"]})
+    pass_ = {**block("a", ["16"], mode="vacuum_mop"), "suction": "balanced", "water": "medium", "mop_route": "x"}
+    await start([pass_], mop_intensity_entity=MOP, clean_mode_entity="select.mode")
+    options = hass.states.get("sensor.vacuum_scheduler_status").attributes["clean_options"]
+    assert options == {"suction": ["balanced", "turbo"], "water": ["low", "medium"]}
+    await leave(hass)
+    assert [c.data["fan_speed"] for c in calls] == ["balanced"]
+    # An option the robot doesn't have is left out.
+    assert [(c.data["entity_id"], c.data["option"]) for c in selects] == [(MOP, "medium")]
+    assert len(sent) == 1
+
+
+async def test_vacuum_only_pass_leaves_the_mop_alone(hass, start, sent):
+    calls = async_mock_service(hass, "vacuum", "set_fan_speed")
+    selects = async_mock_service(hass, "select", "select_option")
+    pass_ = {**block("a", ["16"]), "suction": "turbo", "water": "medium"}
+    await start([pass_], mop_intensity_entity=MOP)
+    await leave(hass)
+    # Already on turbo, and the mop is off for vacuuming.
+    assert calls == []
+    assert [c.data["option"] for c in selects] == []
+    assert len(sent) == 1
+
+
 async def test_vacuum_mode_restores_suction_after_mopping(hass, start, sent):
     fan_calls = async_mock_service(hass, "vacuum", "set_fan_speed")
     hass.states.async_set(VACUUM, "docked", {"fan_speed": "off", "fan_speed_list": ["off", "balanced"]})
