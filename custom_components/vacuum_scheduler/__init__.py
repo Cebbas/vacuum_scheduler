@@ -238,6 +238,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "away_timer_unsub": None,
         "run_lock": asyncio.Lock(),
         "next_run": None,
+        "countdown_from": None,
+        "charging_to": None,
         "current_block": None,
         "current_job": None,
         "run_task": None,
@@ -580,7 +582,14 @@ def _notice_image(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
         return None
     if choice != NOTICE_IMAGE_MAP:
         return choice
-    vacuum_entity = _entry_value(entry, CONF_VACUUM_ENTITY)
+    chosen = map_image_entity(hass, _entry_value(entry, CONF_VACUUM_ENTITY))
+    state = hass.states.get(chosen) if chosen else None
+    # Its address carries a token, so the phone can fetch it without signing in.
+    return state.attributes.get("entity_picture") if state else None
+
+
+def map_image_entity(hass: HomeAssistant, vacuum_entity: str | None) -> str | None:
+    """The map image of the floor the robot is on, if the vacuum has one."""
     ent_reg = er.async_get(hass)
     vacuum = ent_reg.async_get(vacuum_entity) if vacuum_entity else None
     if vacuum is None or vacuum.device_id is None:
@@ -594,9 +603,7 @@ def _notice_image(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
         (e for e in images if current and (e.name or e.original_name or "").strip() == current),
         images[0] if len(images) == 1 else None,
     )
-    state = hass.states.get(chosen.entity_id) if chosen else None
-    # Its address carries a token, so the phone can fetch it without signing in.
-    return state.attributes.get("entity_picture") if state else None
+    return chosen.entity_id if chosen else None
 
 
 def _mobile_app_service(hass: HomeAssistant, entity_id: str) -> str | None:
@@ -635,6 +642,7 @@ def _cancel_away_timer(hass: HomeAssistant, entry: ConfigEntry) -> None:
         data["away_timer_unsub"]()
         data["away_timer_unsub"] = None
         data["next_run"] = None
+        data["countdown_from"] = None
         _notify(hass)
 
 
@@ -653,15 +661,17 @@ def _start_away_timer(hass: HomeAssistant, entry: ConfigEntry, store: VacuumSche
 
     state = hass.states.get(presence_entity)
     elapsed = (dt_util.utcnow() - state.last_changed).total_seconds() if state else 0
-    remaining = max(0, _away_delay_seconds(entry) - elapsed)
+    total = _away_delay_seconds(entry)
+    remaining = max(0, total - elapsed)
 
-    _schedule_profile_run(hass, entry, store, remaining)
+    _schedule_profile_run(hass, entry, store, remaining, total)
 
 
 @callback
 def _schedule_profile_run(
-    hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore, delay: float
+    hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore, delay: float, total: float | None = None
 ) -> None:
+    """Start the run after delay seconds. The panel shows the countdown out of total."""
     data = hass.data[DOMAIN].get(entry.entry_id)
     if data is None:
         return
@@ -671,11 +681,14 @@ def _schedule_profile_run(
     def _fire(_now: datetime) -> None:
         data["away_timer_unsub"] = None
         data["next_run"] = None
+        data["countdown_from"] = None
         _notify(hass)
         _start_profile_run(hass, entry, store)
 
     data["away_timer_unsub"] = async_call_later(hass, delay, _fire)
-    data["next_run"] = dt_util.utcnow() + timedelta(seconds=delay)
+    now = dt_util.utcnow()
+    data["next_run"] = now + timedelta(seconds=delay)
+    data["countdown_from"] = now - timedelta(seconds=max(0, (total or delay) - delay))
     _notify(hass)
 
 
@@ -1073,7 +1086,9 @@ def _just_charging(hass: HomeAssistant, vacuum_entity: str) -> bool:
     return state is not None and state.state in CHARGING_STATES
 
 
-async def _wait_for_charge(hass: HomeAssistant, store: VacuumSchedulerStore, vacuum_entity: str) -> None:
+async def _wait_for_charge(
+    hass: HomeAssistant, store: VacuumSchedulerStore, vacuum_entity: str, data: dict | None = None
+) -> None:
     """Let a nearly flat robot charge up before the next job."""
     settings = store.data["settings"]
     battery = _battery(hass, vacuum_entity)
@@ -1091,6 +1106,9 @@ async def _wait_for_charge(hass: HomeAssistant, store: VacuumSchedulerStore, vac
 
     _LOGGER.info("Vacuum Scheduler: battery at %s%%, charging to %s%% first", battery, settings["charge_until"])
     unsub = async_track_state_change_event(hass, watched, _check)
+    if data is not None:
+        data["charging_to"] = settings["charge_until"]
+        _notify(hass)
     try:
         _check()
         try:
@@ -1099,6 +1117,9 @@ async def _wait_for_charge(hass: HomeAssistant, store: VacuumSchedulerStore, vac
             _LOGGER.warning("Vacuum Scheduler: %s didn't charge up, going on anyway", vacuum_entity)
     finally:
         unsub()
+        if data is not None:
+            data["charging_to"] = None
+            _notify(hass)
 
 
 def _percent(state) -> int | None:
@@ -1305,7 +1326,7 @@ async def _run_block_jobs(
             continue
         if key in store.data["paused"]:
             continue  # Turned off since the pass started.
-        await _wait_for_charge(hass, store, vacuum_entity)
+        await _wait_for_charge(hass, store, vacuum_entity, hass.data[DOMAIN][entry.entry_id])
         if not first and not manual and not _house_is_empty(hass, entry):
             _LOGGER.info("Vacuum Scheduler: someone is home, stopping block %s", block["id"])
             return False

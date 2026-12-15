@@ -322,9 +322,12 @@ async def test_low_battery_charges_before_the_next_job(hass, start, sent, progre
     hass.states.async_set(BATTERY, "34")
     await tick(0.1)
     assert len(sent) == 1
+    status = hass.states.get("sensor.vacuum_scheduler_status").attributes
+    assert (status["charging_to"], status["battery_entity"]) == (35, BATTERY)
     hass.states.async_set(BATTERY, "35")
     await tick(0.1)
     assert len(sent) == 2
+    assert hass.states.get("sensor.vacuum_scheduler_status").attributes["charging_to"] is None
     await clean(hass)
     assert run_state(hass, entry)["cleaned_rooms"] == ["16", "17"]
 
@@ -620,7 +623,12 @@ async def test_helper_holds_passes(hass, start, sent, helpers, helper, state):
 
     await set_helper(hass, helper, "off")
     assert len(sent) == 0
-    assert hass.states.get("sensor.vacuum_scheduler_status").state == "countdown"
+    status = hass.states.get("sensor.vacuum_scheduler_status")
+    assert status.state == "countdown"
+    # Away since leave(): the countdown already started then, out of the 10 minutes.
+    started, ends = (dt_util.parse_datetime(status.attributes[k]) for k in ("countdown_from", "next_run"))
+    assert started <= dt_util.utcnow() < ends
+    assert ends - started == timedelta(minutes=10)
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
     await tick()
     assert len(sent) == 1

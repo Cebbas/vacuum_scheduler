@@ -76,7 +76,8 @@ det var: färdiga rum hoppas över, och i rummet som avbröts körs de varv som 
 kvar. Hur många varv den hann räknas ut från Roborocks sensor *Städförlopp*
 (procent), och avrundas nedåt så att inget varv hoppas över. Utan den sensorn
 görs rummet om med alla sina varv. Panelen visar vilket rum som städas och hur
-långt det har kommit. Kommer någon hem när dammsugaren redan är tillbaka i
+långt det har kommit, batterinivån, en nedräkning tills passet startar och när
+den laddar mellan två rum. Medan den städar visas kartan. Kommer någon hem när dammsugaren redan är tillbaka i
 dockan och bara laddar räknas rummet som klart. Det gäller även om ni inte går
 förrän nästa dag. Pass som du startat själv avbryts
 inte.

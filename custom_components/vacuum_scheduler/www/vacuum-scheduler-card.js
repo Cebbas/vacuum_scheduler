@@ -90,12 +90,31 @@ const sizeText = ([x1, y1, x2, y2]) =>
     .map((mm) => (Math.abs(mm) / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 }))
     .join(" × ")} m`;
 
+// Milliseconds -> "4:07", or "1 h 05 min" when it's an hour or more.
+const duration = (ms) => {
+  const seconds = Math.ceil(ms / 1000);
+  if (seconds <= 0) return "strax";
+  const [h, m, sec] = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60];
+  return h ? `${h} h ${String(m).padStart(2, "0")} min` : `${m}:${String(sec).padStart(2, "0")}`;
+};
+
+const clock = (iso) => new Date(iso).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
+
+const batteryIcon = (level, charging) => {
+  if (level == null) return "mdi:battery-unknown";
+  const step = Math.round(level / 10) * 10;
+  if (charging) return step >= 100 ? "mdi:battery-charging-100" : `mdi:battery-charging-${Math.max(10, step)}`;
+  if (step >= 100) return "mdi:battery";
+  return step <= 0 ? "mdi:battery-outline" : `mdi:battery-${step}`;
+};
+
 const daysSince = (day) => Math.round((new Date(new Date().toDateString()) - new Date(`${day}T00:00`)) / 864e5);
 
 const STYLE = `
   :host { display: block; color: var(--primary-text-color); font-family: var(--ha-font-family-body, Roboto, sans-serif);
     --accent: var(--primary-color); --line: var(--divider-color); --muted: var(--secondary-text-color);
-    --surface: var(--ha-card-background, var(--card-background-color)); }
+    --surface: var(--ha-card-background, var(--card-background-color));
+    --tint: rgba(var(--rgb-primary-color, 3, 169, 244), .12); --well: var(--secondary-background-color, #8881); }
   :host([panel]) { min-height: 100vh; background: var(--primary-background-color); }
   * { box-sizing: border-box; }
   button, input { font: inherit; color: inherit; }
@@ -116,22 +135,44 @@ const STYLE = `
   .sub { font-size: 14px; color: var(--muted); line-height: 1.4; margin-top: 2px; }
   .line > ha-icon { color: var(--muted); --mdc-icon-size: 24px; }
   .line.on > ha-icon { color: var(--accent); }
-  .tabs { display: flex; border-bottom: 1px solid var(--line); }
-  .tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; font-size: 15px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
-  .tab.active { color: var(--primary-text-color); font-weight: 500; border-color: var(--accent); }
+  .hero { padding: 16px; display: flex; flex-direction: column; gap: 16px; }
+  .hero-top { display: flex; align-items: center; gap: 14px; }
+  .avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--tint); color: var(--accent); flex-shrink: 0; }
+  .avatar ha-icon { --mdc-icon-size: 28px; }
+  .hero.active .avatar ha-icon { animation: bob 1.6s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-3px) rotate(-4deg); } }
+  .name { font-size: 18px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+  .battery { display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px 6px 8px; border-radius: 16px; background: var(--well); font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .battery ha-icon { color: var(--success-color, #43a047); }
+  .battery.low, .battery.low ha-icon { color: var(--error-color); }
+  .activity { display: flex; gap: 14px; padding: 14px; border-radius: 12px; background: var(--well); }
+  .activity > ha-icon { color: var(--accent); --mdc-icon-size: 24px; margin-top: 2px; }
+  .headline { font-size: 20px; font-weight: 500; line-height: 1.3; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; margin-top: 12px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .bar > span { display: block; height: 100%; border-radius: 3px; background: var(--accent); transition: width 1s linear; }
+  .livemap { display: block; width: 100%; max-height: 320px; object-fit: contain; border-radius: 12px; background: var(--well); }
+  .tabs { display: flex; gap: 4px; padding: 4px; border-radius: 14px; background: var(--well); }
+  .tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 6px; border-radius: 10px; font-size: 15px; color: var(--muted); transition: background .15s, color .15s; }
+  .tab:hover { color: var(--primary-text-color); }
+  .tab.active { color: var(--primary-text-color); font-weight: 500; background: var(--surface); box-shadow: 0 1px 3px #0000002e; }
+  .tab.active ha-icon { color: var(--accent); }
   .switch { position: relative; width: 44px; height: 24px; border-radius: 12px; background: var(--muted); flex-shrink: 0; transition: background .15s; }
   .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
   .line[aria-checked="true"] .switch { background: var(--accent); }
   .line[aria-checked="true"] .switch::after { transform: translateX(20px); }
   .hint { font-size: 14px; line-height: 1.5; color: var(--muted); margin: 0 0 12px; }
   .more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; margin-top: 12px; padding: 0; font-size: 14px; font-weight: 500; text-align: left; }
-  .badge { font-size: 12px; font-weight: 500; color: var(--accent); }
-  .pass { background: var(--surface); border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px); }
+  .badge { padding: 2px 8px; border-radius: 10px; background: var(--tint); font-size: 12px; font-weight: 500; color: var(--accent); }
+  .pass { background: var(--surface); border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px); transition: border-color .15s; }
   .pass + .pass { margin-top: 10px; }
   .pass.open { border-color: var(--accent); }
   .pass .head { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 16px; text-align: left; }
   .head ha-icon { color: var(--muted); }
-  .pass.running .head > ha-icon:first-child { color: var(--accent); }
+  .head .dot { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--well); flex-shrink: 0; }
+  .pass.open .head .dot, .pass.running .head .dot { background: var(--tint); }
+  .pass.open .head .dot ha-icon, .pass.running .head .dot ha-icon { color: var(--accent); }
+  .live { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
   .editor { padding: 4px 16px 16px; }
   .label { font-size: 14px; color: var(--muted); margin: 16px 0 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -164,9 +205,10 @@ const STYLE = `
   .corner { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
   .error { color: var(--error-color); font-size: 14px; margin-top: 12px; }
   @media (max-width: 560px) { .tab { position: relative; flex-direction: column; gap: 4px; padding: 8px 0; font-size: 14px; }
-    .tab .badge { position: absolute; top: 6px; left: calc(50% + 12px); width: 8px; height: 8px; border-radius: 50%; background: var(--accent); font-size: 0; } }
+    .tab .badge { position: absolute; top: 6px; left: calc(50% + 12px); width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--accent); font-size: 0; }
+    .headline { font-size: 18px; } }
   @media (max-width: 420px) { .corner { grid-template-columns: 1fr 1fr; } .corner .btn { grid-column: 1 / -1; } }
-  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 `;
 
 class VacuumSchedulerCard extends HTMLElement {
@@ -214,12 +256,56 @@ class VacuumSchedulerCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
-    const watched = [...Object.values(this._config), this._status().vacuum_entity].map((id) => hass.states[id]);
-    // Every state change in the house lands here; only redraw for our own.
-    if (this._watched && watched.every((s, i) => s === this._watched[i])) return;
-    this._watched = watched;
-    this._sync();
-    this._render();
+    // Every state change in the house lands here; only redraw for our own. The
+    // robot's battery, status and map change often: they only redraw the status box.
+    const own = Object.values(this._config).map((id) => hass.states[id]);
+    const status = this._status();
+    const live = [status.vacuum_entity, status.battery_entity, status.robot_status_entity, status.map_entity].map(
+      (id) => id && hass.states[id]
+    );
+    const changed = (now, before) => !before || now.some((s, i) => s !== before[i]);
+    const ownChanged = changed(own, this._own);
+    const liveChanged = changed(live, this._live);
+    this._own = own;
+    this._live = live;
+    if (ownChanged) {
+      this._sync();
+      this._render();
+    } else if (liveChanged) this._renderStatusSlot();
+  }
+
+  connectedCallback() {
+    this._tick();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._ticker);
+    this._ticker = null;
+  }
+
+  // The countdown moves every second without redrawing anything else.
+  _tick() {
+    const counting = this.isConnected && this._hass && this._countdown();
+    if (counting && !this._ticker) this._ticker = setInterval(() => this._tick(), 1000);
+    if (!counting) {
+      clearInterval(this._ticker);
+      this._ticker = null;
+      return;
+    }
+    const { left, share } = this._countdown();
+    this.shadowRoot.querySelectorAll("[data-countdown]").forEach((el) => (el.textContent = duration(left)));
+    this.shadowRoot.querySelectorAll("[data-countdown-bar]").forEach((el) => (el.style.width = `${share * 100}%`));
+  }
+
+  _countdown() {
+    const status = this._status();
+    const state = this._hass.states[this._config.status_entity]?.state;
+    if (state !== "countdown" || !status.next_run) return null;
+    const end = new Date(status.next_run).getTime();
+    const start = status.countdown_from ? new Date(status.countdown_from).getTime() : end;
+    const now = Date.now();
+    const left = Math.max(0, end - now);
+    return { left, end, share: end > start ? Math.min(1, (now - start) / (end - start)) : 1 };
   }
 
   getCardSize() {
@@ -591,34 +677,6 @@ class VacuumSchedulerCard extends HTMLElement {
     this._render();
   }
 
-  _statusText() {
-    const status = this._status();
-    const state = this._hass.states[this._config.status_entity]?.state;
-    if (state === "running") {
-      const block = Object.values(this._blocks).flat().find((b) => b.id === status.current_block);
-      const text = `Kör pass: ${(block && this._blockName(block)) || "okänt"}`;
-      const job = status.current_job;
-      if (!job) return text;
-      const zone = job.key.startsWith("zone:");
-      const where = this._blockName({ rooms: zone ? [] : [job.key], zones: zone ? [job.key.slice(5)] : [] });
-      const percent = job.percent == null ? "" : `, ${job.percent} %`;
-      return `${text} · Nu ${where || "okänt"}, ${job.rounds} varv${percent}`;
-    }
-    if (state === "held") {
-      const names = (status.held_by || []).map((id) => {
-        const helper = this._hass.states[id];
-        const name = helper?.attributes.friendly_name || id;
-        return helper?.state === "on" ? `${name} är på` : `${name} går inte att läsa av`;
-      });
-      return `Schemat är pausat: ${names.join(", ")}`;
-    }
-    if (state === "countdown" && status.next_run) {
-      const time = new Date(status.next_run).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" });
-      return `Huset är tomt. Nästa kontroll ${time}`;
-    }
-    return "Startar när huset är tomt";
-  }
-
   _lastRun(block) {
     const left = this._status().remaining?.[block.id];
     if (left?.length) {
@@ -632,20 +690,141 @@ class VacuumSchedulerCard extends HTMLElement {
     return days <= 0 ? "Klart idag" : days === 1 ? "Senast igår" : `Senast för ${days} dagar sedan`;
   }
 
+  _battery() {
+    const { battery_entity: sensor, vacuum_entity: vacuum } = this._status();
+    const level = Number(this._hass.states[sensor]?.state ?? this._hass.states[vacuum]?.attributes.battery_level);
+    return Number.isFinite(level) ? Math.round(level) : null;
+  }
+
+  // What the scheduler is doing: a big line, a smaller one, and how far along it is (0-1).
+  _activity() {
+    const status = this._status();
+    const state = this._hass.states[this._config.status_entity]?.state;
+    const profile = PROFILES[status.active_profile]?.label;
+    if (state === "running") {
+      const block = Object.values(this._blocks).flat().find((b) => b.id === status.current_block);
+      const pass = `Pass: ${(block && this._blockName(block)) || "okänt"}`;
+      if (status.charging_to) {
+        const battery = this._battery();
+        return {
+          icon: "mdi:battery-charging",
+          title: `Laddar till ${status.charging_to} %`,
+          sub: `${pass} · fortsätter sedan där det var`,
+          share: battery == null ? null : battery / status.charging_to,
+        };
+      }
+      const job = status.current_job;
+      if (!job) return { icon: "mdi:play-circle-outline", title: "Mellan två rum", sub: pass };
+      const zone = job.key.startsWith("zone:");
+      const where = this._blockName({ rooms: zone ? [] : [job.key], zones: zone ? [job.key.slice(5)] : [] });
+      const percent = job.percent == null ? "" : ` · ${job.percent} %`;
+      return {
+        icon: "mdi:broom",
+        title: `Städar ${where || "okänt"}`,
+        sub: `${pass} · ${job.rounds} varv${percent}`,
+        share: job.percent == null ? null : job.percent / 100,
+      };
+    }
+    if (state === "held") {
+      const names = (status.held_by || []).map((id) => {
+        const helper = this._hass.states[id];
+        const name = helper?.attributes.friendly_name || id;
+        return helper?.state === "on" ? `${name} är på` : `${name} går inte att läsa av`;
+      });
+      return { icon: "mdi:pause-circle-outline", title: "Schemat är pausat", sub: names.join(", ") };
+    }
+    const countdown = this._countdown();
+    if (countdown) {
+      return {
+        icon: "mdi:timer-outline",
+        title: `Startar om <span data-countdown>${duration(countdown.left)}</span>`,
+        html: true,
+        sub: [`Huset är tomt · kl. ${clock(status.next_run)}`, profile && `Profil: ${profile}`].filter(Boolean).join(" · "),
+        share: countdown.share,
+        countdown: true,
+      };
+    }
+    const days = Object.values(status.last_run || {}).map(daysSince);
+    const latest = days.length ? Math.min(...days) : null;
+    const last =
+      latest == null ? "" : latest <= 0 ? "Städat idag" : latest === 1 ? "Städat igår" : `Städat för ${latest} dagar sedan`;
+    return {
+      icon: "mdi:home-account",
+      title: "Väntar på att huset blir tomt",
+      sub: [last, profile && `Profil: ${profile}`].filter(Boolean).join(" · "),
+    };
+  }
+
   _renderStatus() {
-    const vacuum = this._hass.states[this._status().vacuum_entity];
+    const status = this._status();
+    const vacuum = this._hass.states[status.vacuum_entity];
     const name = vacuum?.attributes.friendly_name || "Dammsugare";
-    const state = vacuum ? VACUUM_STATES[vacuum.state] || vacuum.state : "Hittas inte";
+    const robot = this._hass.states[status.robot_status_entity];
+    const format = (s) => (this._hass.formatEntityState ? this._hass.formatEntityState(s) : s.state);
+    const state = vacuum ? VACUUM_STATES[vacuum.state] || format(vacuum) : "Hittas inte";
+    // The robot's own status says more: "Laddar", "Tömmer behållaren" …
+    const detail = robot && !["unknown", "unavailable"].includes(robot.state) ? format(robot) : "";
+    const battery = this._battery();
+    const charging = ["charging"].includes(robot?.state) || (!robot && vacuum?.state === "docked");
+    const active = ["cleaning", "returning"].includes(vacuum?.state);
+    const activity = this._activity();
+    const bar =
+      activity.share == null
+        ? ""
+        : `<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(
+            activity.share * 100
+          )}"><span ${activity.countdown ? "data-countdown-bar" : ""} style="width:${Math.min(1, activity.share) * 100}%"></span></div>`;
+    const showMap = status.map_entity && this._hass.states[status.map_entity] && (active || this._status().current_block);
     return `
-      <div class="box">
-        <div class="line ${vacuum?.state === "cleaning" ? "on" : ""}">
-          <ha-icon icon="mdi:robot-vacuum"></ha-icon>
+      <div class="box hero ${active ? "active" : ""}">
+        <div class="hero-top">
+          <div class="avatar"><ha-icon icon="mdi:robot-vacuum"></ha-icon></div>
           <div class="grow">
-            <div class="title">${esc(name)}: ${esc(state.toLowerCase())}</div>
-            <div class="sub">${esc(this._statusText())}</div>
+            <div class="name">${esc(name)}</div>
+            <div class="sub">${esc([state, detail].filter((t, i, all) => t && all.indexOf(t) === i).join(" · "))}</div>
+          </div>
+          ${
+            battery == null
+              ? ""
+              : `<div class="battery ${battery <= 20 && !charging ? "low" : ""}" title="Batteri">
+            <ha-icon icon="${batteryIcon(battery, charging)}"></ha-icon>${battery} %</div>`
+          }
+        </div>
+        <div class="activity">
+          <ha-icon icon="${activity.icon}"></ha-icon>
+          <div class="grow">
+            <div class="headline">${activity.html ? activity.title : esc(activity.title)}</div>
+            ${activity.sub ? `<div class="sub">${esc(activity.sub)}</div>` : ""}
+            ${bar}
           </div>
         </div>
+        ${showMap ? `<div class="map-slot"></div>` : ""}
       </div>`;
+  }
+
+  _renderStatusSlot() {
+    const slot = this.shadowRoot.querySelector(".status-slot");
+    if (!slot) return;
+    slot.innerHTML = this._renderStatus();
+    this._placeMap();
+    this._tick();
+  }
+
+  // The live map is one image that's moved into each new status box, so it
+  // doesn't flicker when it's redrawn.
+  _placeMap() {
+    const slot = this.shadowRoot.querySelector(".map-slot");
+    if (!slot) return;
+    const picture = this._hass.states[this._status().map_entity]?.attributes.entity_picture;
+    if (!picture) return slot.remove();
+    if (!this._mapImg) {
+      this._mapImg = document.createElement("img");
+      this._mapImg.className = "livemap";
+      this._mapImg.alt = "Karta";
+    }
+    const src = this._hass.hassUrl ? this._hass.hassUrl(picture) : picture;
+    if (this._mapImg.getAttribute("src") !== src) this._mapImg.setAttribute("src", src);
+    slot.appendChild(this._mapImg);
   }
 
   _renderPass(block) {
@@ -674,9 +853,9 @@ class VacuumSchedulerCard extends HTMLElement {
     return `
       <div class="pass ${open ? "open" : ""} ${running ? "running" : ""}">
         <button class="head" data-action="open" data-id="${esc(block.id)}" aria-expanded="${open}">
-          <ha-icon icon="${mode.icon}"></ha-icon>
+          <span class="dot"><ha-icon icon="${mode.icon}"></ha-icon></span>
           <div class="grow">
-            <div class="title">${esc(name) || "Välj rum eller zoner"}</div>
+            <div class="title">${running ? `<span class="live"></span>` : ""}${esc(name) || "Välj rum eller zoner"}</div>
             <div class="sub">${esc(meta.join(" · "))}</div>
           </div>
           <ha-icon icon="mdi:chevron-${open ? "up" : "down"}"></ha-icon>
@@ -902,7 +1081,7 @@ class VacuumSchedulerCard extends HTMLElement {
           : ""
       }
       <div class="content">
-        ${this._renderStatus()}
+        <div class="status-slot">${this._renderStatus()}</div>
         ${this._error && !(this._draft && tab === "zones") ? `<div class="error" role="alert">${esc(this._error)}</div>` : ""}
         <div class="tabs">
           ${Object.entries({ ...PROFILES, ...VIEWS })
@@ -926,6 +1105,8 @@ class VacuumSchedulerCard extends HTMLElement {
       </div>`;
 
     if (focusKey) this.shadowRoot.querySelector(focusKey)?.focus({ preventScroll: true });
+    this._placeMap();
+    this._tick();
   }
 }
 

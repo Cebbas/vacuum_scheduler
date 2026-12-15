@@ -6,7 +6,14 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import _active_profile, _entry_value, _held_by, remaining_jobs
+from . import (
+    _active_profile,
+    _device_sensor,
+    _entry_value,
+    _held_by,
+    map_image_entity,
+    remaining_jobs,
+)
 from .const import CONF_VACUUM_ENTITY, DOMAIN, EVENT_SCHEDULE_UPDATED
 
 
@@ -96,13 +103,21 @@ class VacuumSchedulerStatusSensor(SensorEntity):
     @property
     def extra_state_attributes(self):
         next_run = self._data["next_run"]
+        countdown_from = self._data.get("countdown_from")
+        vacuum = _entry_value(self._entry, CONF_VACUUM_ENTITY)
         return {
-            "vacuum_entity": _entry_value(self._entry, CONF_VACUUM_ENTITY),
+            "vacuum_entity": vacuum,
+            # The robot's own sensors and map, for the panel to show live.
+            "battery_entity": _device_sensor(self.hass, vacuum, device_class="battery") if vacuum else None,
+            "robot_status_entity": _device_sensor(self.hass, vacuum, translation_key="status") if vacuum else None,
+            "map_entity": map_image_entity(self.hass, vacuum),
             "active_profile": _active_profile(self.hass, self._entry),
             "held_by": _held_by(self.hass, self._entry),
             "current_block": self._data["current_block"],
             "current_job": self._data.get("current_job"),
             "next_run": next_run.isoformat() if next_run else None,
+            "countdown_from": countdown_from.isoformat() if next_run and countdown_from else None,
+            "charging_to": self._data.get("charging_to"),
             "remaining": remaining_jobs(self._data["store"]),
             "last_run": dict(self._data["store"].data["run_state"]["last_run"]),
         }
