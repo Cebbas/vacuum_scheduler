@@ -17,7 +17,8 @@
           "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
           "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)",
           "stop_when_home": "Avbryt och åk till dockan när någon kommer hem",
-          "notify_entities": "Skicka även notiser till (valfritt, t.ex. din mobil)"
+          "notify_entities": "Skicka även notiser till (valfritt, t.ex. din mobil)",
+          "notice_image": "Bild i notiserna: kartan, ingen, eller en egen adress (t.ex. /local/staddis.jpg)"
         }
       },
       "rooms": {
@@ -47,7 +48,8 @@
           "hold_entities": "Städa inte när någon av dessa är på (valfritt, t.ex. Gäster)",
           "clean_mode_entity": "Entitet för städläge (valfritt, krävs för moppning)",
           "stop_when_home": "Avbryt och åk till dockan när någon kommer hem",
-          "notify_entities": "Skicka även notiser till (valfritt, t.ex. din mobil)"
+          "notify_entities": "Skicka även notiser till (valfritt, t.ex. din mobil)",
+          "notice_image": "Bild i notiserna: kartan, ingen, eller en egen adress (t.ex. /local/staddis.jpg)"
         }
       },
       "rooms": {
@@ -60,6 +62,14 @@
     },
     "error": {
       "no_rooms": "Lägg till minst ett rum."
+    }
+  },
+  "selector": {
+    "notice_image": {
+      "options": {
+        "map": "Kartan",
+        "none": "Ingen bild"
+      }
     }
   }
 }

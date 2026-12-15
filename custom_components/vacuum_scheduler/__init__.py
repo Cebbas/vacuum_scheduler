@@ -24,6 +24,7 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
+from homeassistant.util import slugify
 
 from .const import (
     CARD_ELEMENT_NAME,
@@ -33,6 +34,7 @@ from .const import (
     CONF_CLEAN_MODE_ENTITY,
     CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
+    CONF_NOTICE_IMAGE,
     CONF_NOTIFY_ENTITIES,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
@@ -57,6 +59,8 @@ from .const import (
     EVENT_SCHEDULE_UPDATED,
     MAX_CYCLES,
     MIN_CYCLES,
+    NOTICE_IMAGE_MAP,
+    NOTICE_IMAGE_NONE,
     PANEL_ICON,
     QUICK_SETTLE_SECONDS,
     DOCK_ATTEMPTS,
@@ -70,7 +74,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
 )
-from .maps import get_current_map, get_maps
+from .maps import get_current_map, get_current_map_name, get_maps
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -546,9 +550,19 @@ async def _send_notice(
         "create",
         {"title": title, "message": message, "notification_id": notification_id},
     )
+    image = _notice_image(hass, entry)
     # One at a time, so that a phone that's gone doesn't stop the others.
     for entity_id in _entry_value(entry, CONF_NOTIFY_ENTITIES) or []:
         try:
+            # notify.send_message can't carry a picture: the phone app's own action can.
+            if image and (service := _mobile_app_service(hass, entity_id)):
+                await hass.services.async_call(
+                    "notify",
+                    service,
+                    {"title": title, "message": message, "data": {"image": image}},
+                    blocking=True,
+                )
+                continue
             await hass.services.async_call(
                 "notify",
                 "send_message",
@@ -557,6 +571,44 @@ async def _send_notice(
             )
         except (HomeAssistantError, vol.Invalid) as err:
             _LOGGER.warning("Vacuum Scheduler: could not notify %s: %s", entity_id, err)
+
+
+def _notice_image(hass: HomeAssistant, entry: ConfigEntry) -> str | None:
+    """The picture for the notices on phones: the map by default, none, or one of your own."""
+    choice = (_entry_value(entry, CONF_NOTICE_IMAGE) or NOTICE_IMAGE_MAP).strip()
+    if choice == NOTICE_IMAGE_NONE:
+        return None
+    if choice != NOTICE_IMAGE_MAP:
+        return choice
+    vacuum_entity = _entry_value(entry, CONF_VACUUM_ENTITY)
+    ent_reg = er.async_get(hass)
+    vacuum = ent_reg.async_get(vacuum_entity) if vacuum_entity else None
+    if vacuum is None or vacuum.device_id is None:
+        return None
+    images = [
+        e for e in er.async_entries_for_device(ent_reg, vacuum.device_id) if e.domain == "image"
+    ]
+    # With several floors, the one the robot is on; unknown, rather none than the wrong one.
+    current = get_current_map_name(hass, vacuum_entity)
+    chosen = next(
+        (e for e in images if current and (e.name or e.original_name or "").strip() == current),
+        images[0] if len(images) == 1 else None,
+    )
+    state = hass.states.get(chosen.entity_id) if chosen else None
+    # Its address carries a token, so the phone can fetch it without signing in.
+    return state.attributes.get("entity_picture") if state else None
+
+
+def _mobile_app_service(hass: HomeAssistant, entity_id: str) -> str | None:
+    """The phone app's own notify action for one of its notify entities, if it has one."""
+    entity = er.async_get(hass).async_get(entity_id)
+    if entity is None or entity.platform != "mobile_app" or entity.config_entry_id is None:
+        return None
+    app_entry = hass.config_entries.async_get_entry(entity.config_entry_id)
+    if app_entry is None or not (name := app_entry.data.get("device_name")):
+        return None
+    service = f"mobile_app_{slugify(name)}"
+    return service if hass.services.has_service("notify", service) else None
 
 
 async def _remind_paused_rooms(hass: HomeAssistant, entry: ConfigEntry, store: VacuumSchedulerStore) -> None:

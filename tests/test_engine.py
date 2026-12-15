@@ -1001,3 +1001,57 @@ async def test_no_done_notice_when_the_pass_is_interrupted(hass, start, sent):
     await clean(hass)
     await interrupt(hass)
     assert done_notices(created) == []
+
+
+async def _phone_and_map(hass):
+    """A phone from the companion app, and a robot with a map for each floor."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    ent_reg = er.async_get(hass)
+    phone_entry = MockConfigEntry(domain="mobile_app", data={"device_name": "Test – Phone"})
+    phone_entry.add_to_hass(hass)
+    ent_reg.async_get_or_create(
+        "notify", "mobile_app", "phone", config_entry=phone_entry, suggested_object_id="test_phone"
+    )
+    robot_entry = MockConfigEntry(domain="roborock")
+    robot_entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=robot_entry.entry_id, identifiers={("roborock", "r1")}
+    )
+    # The id is taken while the robot has a state.
+    robot_state = hass.states.get(VACUUM)
+    hass.states.async_remove(VACUUM)
+    ent_reg.async_get_or_create(
+        "vacuum", "roborock", "r1", device_id=device.id, suggested_object_id="robot"
+    )
+    hass.states.async_set(VACUUM, robot_state.state, robot_state.attributes)
+    for floor in ("Upstairs", "Downstairs"):
+        entity = ent_reg.async_get_or_create(
+            "image", "roborock", floor, device_id=device.id, original_name=f"{floor} ", suggested_object_id=floor
+        )
+        hass.states.async_set(entity.entity_id, "x", {"entity_picture": f"/api/image_proxy/{entity.entity_id}?token=t"})
+    return async_mock_service(hass, "notify", "mobile_app_test_phone")
+
+
+async def test_notice_on_the_phone_shows_the_map_of_the_floor(hass, start):
+    pushed = await _phone_and_map(hass)
+    entry = await start(notify_entities=["notify.test_phone"])
+    with patch.object(vs, "get_current_map_name", return_value="Downstairs"):
+        await vs._send_notice(hass, entry, "id", "Titel", "Text")
+    assert pushed[0].data["data"] == {"image": "/api/image_proxy/image.downstairs?token=t"}
+    assert pushed[0].data["message"] == "Text"
+
+
+async def test_notice_image_can_be_your_own_or_none(hass, start):
+    pushed = await _phone_and_map(hass)
+    sent = async_mock_service(hass, "notify", "send_message")
+    entry = await start(notify_entities=["notify.test_phone"], notice_image="/local/robot.jpg")
+    await vs._send_notice(hass, entry, "id", "Titel", "Text")
+    assert pushed[0].data["data"] == {"image": "/local/robot.jpg"}
+
+    hass.config_entries.async_update_entry(entry, options={**entry.data, "notice_image": "none"})
+    await hass.async_block_till_done()
+    await vs._send_notice(hass, entry, "id", "Titel", "Text")
+    assert len(pushed) == 1
+    assert sent[0].data["entity_id"] == "notify.test_phone"

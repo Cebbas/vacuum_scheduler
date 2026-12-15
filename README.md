@@ -143,6 +143,10 @@ När ett rum varit avstängt i 3 dagar kommer en notis klockan 10. Den visas i H
 Assistant, och på mobilen om du väljer den under **Konfigurera → Skicka även
 notiser till**. Samma val gäller notisen när dammsugaren rapporterar fel.
 
+På mobilen visar notiserna kartan över våningen dammsugaren är på. Under
+**Konfigurera → Bild i notiserna** kan du välja ingen bild, eller skriva in en egen
+adress, t.ex. `/local/staddis.jpg` för en bild i mappen `www`.
+
 När dagens schema är klart kommer en notis, en gång om dagen. Går alla hemifrån
 igen senare och bara det som städas först varje gång körs, kommer ingen notis.
 

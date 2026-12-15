@@ -13,6 +13,7 @@ from .const import (
     CONF_CLEAN_MODE_ENTITY,
     CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
+    CONF_NOTICE_IMAGE,
     CONF_NOTIFY_ENTITIES,
     CONF_PRESENCE_ENTITY,
     CONF_PROFILE_ENTITY,
@@ -24,6 +25,8 @@ from .const import (
     DEFAULT_SEMESTER_INTERVAL_DAYS,
     DEFAULT_STOP_WHEN_HOME,
     DOMAIN,
+    NOTICE_IMAGE_MAP,
+    NOTICE_IMAGE_NONE,
 )
 
 
@@ -111,6 +114,7 @@ class VacuumSchedulerOptionsFlow(config_entries.OptionsFlow):
             suggested_clean_mode=self._value(CONF_CLEAN_MODE_ENTITY),
             suggested_stop_when_home=self._value(CONF_STOP_WHEN_HOME),
             suggested_notify=self._value(CONF_NOTIFY_ENTITIES),
+            suggested_notice_image=self._value(CONF_NOTICE_IMAGE),
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
@@ -155,6 +159,7 @@ def _base_schema(
     suggested_clean_mode: str | None = None,
     suggested_stop_when_home: bool | None = None,
     suggested_notify: list[str] | None = None,
+    suggested_notice_image: str | None = None,
 ) -> vol.Schema:
     vacuum_kwargs: dict[str, Any] = {}
     profile_kwargs: dict[str, Any] = {}
@@ -204,6 +209,15 @@ def _base_schema(
         ),
         vol.Optional(CONF_NOTIFY_ENTITIES, **notify_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="notify", multiple=True)
+        ),
+        # The map by default; anything typed in is taken as the picture's address.
+        vol.Optional(CONF_NOTICE_IMAGE, default=suggested_notice_image or NOTICE_IMAGE_MAP): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[NOTICE_IMAGE_MAP, NOTICE_IMAGE_NONE],
+                custom_value=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_NOTICE_IMAGE,
+            )
         ),
         vol.Optional(CONF_PROFILE_ENTITY, **profile_kwargs): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="input_boolean")

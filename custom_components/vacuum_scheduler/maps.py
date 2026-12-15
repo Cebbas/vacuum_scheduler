@@ -31,6 +31,16 @@ def get_current_map(hass: HomeAssistant, vacuum_entity: str) -> int | None:
         return None
 
 
+def get_current_map_name(hass: HomeAssistant, vacuum_entity: str) -> str | None:
+    """The name of the map (floor) the robot is using, or None if unknown."""
+    try:
+        properties = _properties(hass, vacuum_entity)
+        info = (properties.home.home_map_info or {}).get(properties.maps.current_map)
+        return (info.name or "").strip() or None
+    except AttributeError:
+        return None
+
+
 def get_maps(hass: HomeAssistant, vacuum_entity: str) -> list[dict[str, Any]]:
     """All maps that have rooms, each with its image and calibration."""
     maps = []
