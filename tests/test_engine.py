@@ -1042,6 +1042,17 @@ async def _phone_and_map(hass):
     return async_mock_service(hass, "notify", "mobile_app_test_phone")
 
 
+async def test_status_finds_the_map_once_the_robot_has_loaded(hass, start):
+    await _phone_and_map(hass)
+    await start()
+    attributes = lambda: hass.states.get("sensor.vacuum_scheduler_status").attributes
+    assert attributes()["map_entity"] is None
+    with patch.object(vs, "get_current_map_name", return_value="Downstairs"):
+        hass.states.async_set(VACUUM, "cleaning")
+        await hass.async_block_till_done()
+        assert attributes()["map_entity"] == "image.downstairs"
+
+
 async def test_notice_on_the_phone_shows_the_map_of_the_floor(hass, start):
     pushed = await _phone_and_map(hass)
     entry = await start(notify_entities=["notify.test_phone"])
