@@ -951,9 +951,14 @@ async def _apply_clean_settings(
     calls: list[tuple[str, str, dict]] = []
     vacuum = hass.states.get(vacuum_entity)
     suction = block.get("suction")
-    if mode != "mop" and suction and vacuum:
-        if suction in (vacuum.attributes.get("fan_speed_list") or []) and suction != vacuum.attributes.get("fan_speed"):
-            calls.append(("vacuum", "set_fan_speed", {"entity_id": vacuum_entity, "fan_speed": suction}))
+    if (
+        mode != "mop"
+        and suction
+        and vacuum
+        and suction in (vacuum.attributes.get("fan_speed_list") or [])
+        and suction != vacuum.attributes.get("fan_speed")
+    ):
+        calls.append(("vacuum", "set_fan_speed", {"entity_id": vacuum_entity, "fan_speed": suction}))
     if mode != "vacuum":
         for key, entity_id in _setting_entities(hass, entry, vacuum_entity).items():
             state = hass.states.get(entity_id) if entity_id else None
