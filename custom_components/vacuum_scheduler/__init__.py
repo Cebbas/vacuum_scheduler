@@ -12,7 +12,14 @@ from homeassistant.components import websocket_api
 from homeassistant.components.frontend import add_extra_js_url, async_remove_panel
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant, ServiceCall, State, callback
+from homeassistant.core import (
+    CoreState,
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    State,
+    callback,
+)
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
@@ -21,6 +28,7 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_change,
 )
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
@@ -29,8 +37,11 @@ from homeassistant.util import slugify
 from .const import (
     CARD_ELEMENT_NAME,
     CARD_FILENAME,
-    CONF_AWAY_DELAY_MINUTES,
+    CHARGE_TIMEOUT_SECONDS,
+    CHARGED_ENOUGH,
+    CHARGING_STATES,
     CLEAN_MODE_OPTIONS,
+    CONF_AWAY_DELAY_MINUTES,
     CONF_CLEAN_MODE_ENTITY,
     CONF_HOLD_ENTITIES,
     CONF_MOP_INTENSITY_ENTITY,
@@ -44,17 +55,16 @@ from .const import (
     CYCLE_COMPLETE_TIMEOUT_SECONDS,
     CYCLE_SETTLE_SECONDS,
     CYCLE_START_GRACE_SECONDS,
-    CHARGE_TIMEOUT_SECONDS,
-    CHARGED_ENOUGH,
-    CHARGING_STATES,
-    DEFAULT_SETTINGS,
     DAILY_CHECK_HOUR,
     DEFAULT_AWAY_DELAY_MINUTES,
     DEFAULT_CLEAN_MODE,
     DEFAULT_CYCLES,
     DEFAULT_RESTART_AFTER_DAYS,
     DEFAULT_SEMESTER_INTERVAL_DAYS,
+    DEFAULT_SETTINGS,
     DEFAULT_STOP_WHEN_HOME,
+    DOCK_ATTEMPTS,
+    DOCK_RETRY_SECONDS,
     DOMAIN,
     EVENT_SCHEDULE_UPDATED,
     MAX_CYCLES,
@@ -62,13 +72,11 @@ from .const import (
     NOTICE_IMAGE_MAP,
     NOTICE_IMAGE_NONE,
     PANEL_ICON,
-    QUICK_SETTLE_SECONDS,
-    DOCK_ATTEMPTS,
-    DOCK_RETRY_SECONDS,
     PANEL_TITLE,
     PANEL_URL_PATH,
     PAUSED_GIVE_UP_SECONDS,
     PAUSED_ROOM_REMINDER_DAYS,
+    QUICK_SETTLE_SECONDS,
     RETRY_SECONDS,
     STATIC_URL_BASE,
     STORAGE_KEY,
@@ -338,7 +346,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         @callback
         def _on_presence_change(event: Event) -> None:
             new_state = event.data.get("new_state")
-            if new_state is None:
+            # While HA starts, a zone counts nobody until the people are loaded.
+            if new_state is None or hass.state is not CoreState.running:
                 return
             was_away = _state_is_away(event.data.get("old_state"))
             if not _state_is_away(new_state):
@@ -355,8 +364,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         unsub_presence = async_track_state_change_event(hass, [presence_entity], _on_presence_change)
 
         # Already away when HA (re)starts - pick up the countdown where it
-        # would have been, instead of waiting a full fresh delay.
-        _start_away_timer(hass, entry, store)
+        # would have been, instead of waiting a full fresh delay. Only once HA
+        # has started: before that a zone can say nobody is home when they are.
+        @callback
+        def _on_started(_hass: HomeAssistant) -> None:
+            _start_away_timer(hass, entry, store)
+
+        entry.async_on_unload(async_at_started(hass, _on_started))
 
         # Presence never changes during a trip, so vacation passes also need a
         # daily nudge to run more than once.

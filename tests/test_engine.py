@@ -1070,6 +1070,49 @@ async def _phone_and_map(hass):
     return async_mock_service(hass, "notify", "mobile_app_test_phone")
 
 
+async def test_no_countdown_while_home_assistant_starts(hass, start, sent):
+    """A zone counts nobody until the people are loaded: that isn't an empty house."""
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    hass.set_state(CoreState.starting)
+    _start = start
+    # The fixture says someone is home; at a real start the zone says 0 at first.
+    original = hass.states.async_set
+
+    async def start_with_empty_zone(*args, **kwargs):
+        original(HOME, "0")
+        return await _start(*args, **kwargs)
+
+    await start_with_empty_zone([block("a", ["16"])])
+    status = lambda: hass.states.get("sensor.vacuum_scheduler_status").state
+    assert status() == "waiting"
+    hass.states.async_set(HOME, "1")
+    await hass.async_block_till_done()
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert status() == "waiting"
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=11))
+    await hass.async_block_till_done()
+    assert len(sent) == 0
+
+
+async def test_away_when_home_assistant_has_started_counts_down(hass, start):
+    from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+    from homeassistant.core import CoreState
+
+    hass.set_state(CoreState.starting)
+    await start([block("a", ["16"])])
+    hass.states.async_set(HOME, "0")
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.vacuum_scheduler_status").state == "waiting"
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.vacuum_scheduler_status").state == "countdown"
+
+
 async def test_status_finds_the_map_once_the_robot_has_loaded(hass, start):
     await _phone_and_map(hass)
     await start()
