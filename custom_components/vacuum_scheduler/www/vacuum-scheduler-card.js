@@ -43,6 +43,22 @@ const OPTION_LABELS = {
 };
 const optionLabel = (o) => OPTION_LABELS[o] || o.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
+// Rooms and zones cleaned before the rest of the pass.
+const FIRST_KINDS = {
+  first_each_time: {
+    icon: "mdi:repeat",
+    tag: "först varje gång",
+    label: "Städa först varje gång alla gått hemifrån",
+    cls: "each",
+  },
+  first: {
+    icon: "mdi:weather-sunset-up",
+    tag: "först på dagen",
+    label: "Städa först en gång om dagen",
+    cls: "daily",
+  },
+};
+
 const VACUUM_STATES = {
   cleaning: "Städar",
   docked: "I dockan",
@@ -197,7 +213,20 @@ const STYLE = `
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--line); font-size: 14px; }
   .chip ha-icon { --mdc-icon-size: 18px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tag { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border-radius: 12px; font-size: 13px; line-height: 1.35; background: var(--kind-tint); }
+  .tag ha-icon { --mdc-icon-size: 16px; color: var(--kind); }
+  .tag b { font-weight: 500; }
+  .each { --kind: var(--accent); --kind-tint: var(--tint); }
+  .daily { --kind: var(--warning-color, #ffa600); --kind-tint: color-mix(in srgb, var(--warning-color, #ffa600) 16%, transparent); }
+  .mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--kind); color: #fff; flex-shrink: 0; }
+  .mark ha-icon { --mdc-icon-size: 13px; color: #fff; }
+  .chip .mark { margin: 0 -6px 0 2px; box-shadow: 0 0 0 2px var(--accent); }
+  .first-label { display: flex; align-items: center; gap: 8px; }
   .selected { background: var(--accent); border-color: var(--accent); color: var(--text-primary-color, #fff); }
+  .chip.first.selected { background: var(--kind); border-color: var(--kind); }
+  .chip.first.daily.selected { color: #000000de; }
+  .chip.first.daily.selected ha-icon { color: inherit; }
   .modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .modes .chip, .steps .chip { justify-content: center; border-radius: 10px; padding: 0 8px; }
   .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -939,9 +968,23 @@ class VacuumSchedulerCard extends HTMLElement {
       ...this._zones.filter((z) => (block.zones || []).includes(z.id)).map((z) => [`zone:${z.id}`, z.name]),
     ];
     const restartAfter = block.restart_after ?? DEFAULT_RESTART_AFTER;
-    const chip = (action, id, label, selected, icon) => `
-      <button class="chip ${selected ? "selected" : ""}" data-action="${action}" data-id="${esc(id)}" aria-pressed="${selected}">
-        ${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${esc(label)}</button>`;
+    const chip = (action, id, label, selected, icon, extra = "", after = "") => `
+      <button class="chip ${selected ? "selected" : ""} ${extra}" data-action="${action}" data-id="${esc(id)}" aria-pressed="${selected}">
+        ${icon ? `<ha-icon icon="${icon}"></ha-icon>` : ""}${esc(label)}${after}</button>`;
+    // Which of the pass's rooms and zones go first, and how.
+    const firstKind = (key) => Object.keys(FIRST_KINDS).find((kind) => (block[kind] || []).includes(key));
+    const marker = (key) => {
+      const kind = FIRST_KINDS[firstKind(key)];
+      return kind ? `<span class="mark ${kind.cls}" title="${kind.tag}"><ha-icon icon="${kind.icon}"></ha-icon></span>` : "";
+    };
+    const tags = Object.entries(FIRST_KINDS)
+      .map(([kind, k]) => {
+        const names = parts.filter(([key]) => firstKind(key) === kind).map(([, label]) => label);
+        return names.length
+          ? `<span class="tag ${k.cls}"><ha-icon icon="${k.icon}"></ha-icon><span><b>${esc(names.join(", "))}</b> ${k.tag}</span></span>`
+          : "";
+      })
+      .join("");
 
     return `
       <div class="pass ${open ? "open" : ""} ${running ? "running" : ""}">
@@ -956,6 +999,7 @@ class VacuumSchedulerCard extends HTMLElement {
           <div class="grow">
             <div class="title">${running ? `<span class="live"></span>` : ""}${esc(name) || "Välj rum eller zoner"}</div>
             <div class="sub">${esc(meta.join(" · "))}</div>
+            ${tags ? `<div class="tags">${tags}</div>` : ""}
           </div>
           <ha-icon icon="mdi:chevron-${open ? "up" : "down"}"></ha-icon>
         </button>
@@ -965,12 +1009,18 @@ class VacuumSchedulerCard extends HTMLElement {
             ? `<div class="editor">
           <div class="label" style="margin-top:0">Rum</div>
           <div class="chips">${this._rooms
-            .map((r) => chip("room", r.segment_id, r.name, (block.rooms || []).includes(r.segment_id)))
+            .map((r) => {
+              const on = (block.rooms || []).includes(r.segment_id);
+              return chip("room", r.segment_id, r.name, on, "", "", on ? marker(r.segment_id) : "");
+            })
             .join("")}</div>
           ${
             this._zones.length
               ? `<div class="label">Zoner</div><div class="chips">${this._zones
-                  .map((z) => chip("zone", z.id, z.name, (block.zones || []).includes(z.id)))
+                  .map((z) => {
+                    const on = (block.zones || []).includes(z.id);
+                    return chip("zone", z.id, z.name, on, "", "", on ? marker(`zone:${z.id}`) : "");
+                  })
                   .join("")}</div>`
               : ""
           }
@@ -986,18 +1036,22 @@ class VacuumSchedulerCard extends HTMLElement {
           <button class="more" data-action="advanced" aria-expanded="${this._advanced}">Avancerat<ha-icon icon="mdi:chevron-${this._advanced ? "up" : "down"}"></ha-icon></button>
           ${
             this._advanced
-              ? `<div class="label" style="margin-top:4px">Städa först varje gång alla gått hemifrån</div>
+              ? `${Object.entries(FIRST_KINDS)
+                  .map(
+                    ([kind, k], i) => `
+          <div class="label first-label" ${i ? "" : `style="margin-top:4px"`}><span class="mark ${k.cls}"><ha-icon icon="${k.icon}"></ha-icon></span>${k.label}</div>
           ${
             parts.length
-              ? `<div class="chips">${parts.map(([key, label]) => chip("first_each_time", key, label, (block.first_each_time || []).includes(key))).join("")}</div>`
+              ? `<div class="chips">${parts
+                  .map(([key, label]) => {
+                    const on = (block[kind] || []).includes(key);
+                    return chip(kind, key, label, on, on ? k.icon : "", `first ${k.cls}`);
+                  })
+                  .join("")}</div>`
               : `<p class="hint">Välj rum eller zoner i passet först.</p>`
-          }
-          <div class="label">Städa först en gång om dagen</div>
-          ${
-            parts.length
-              ? `<div class="chips">${parts.map(([key, label]) => chip("first", key, label, (block.first || []).includes(key))).join("")}</div>`
-              : `<p class="hint">Välj rum eller zoner i passet först.</p>`
-          }
+          }`
+                  )
+                  .join("")}
           <div class="label">Börja om från början om dammsugaren inte kört på</div>
           <div class="steps">${[3, 7, 0].map((n) => chip("restart", n, RESTART_AFTER[n], n === restartAfter)).join("")}</div>`
               : ""
