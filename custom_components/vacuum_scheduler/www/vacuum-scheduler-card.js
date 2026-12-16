@@ -179,7 +179,13 @@ const STYLE = `
   .pass { background: var(--surface); border: 1px solid var(--line); border-radius: var(--ha-card-border-radius, 12px); transition: border-color .15s; }
   .pass + .pass { margin-top: 10px; }
   .pass.open { border-color: var(--accent); }
-  .pass .head { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 16px; text-align: left; }
+  .headrow { display: flex; align-items: stretch; }
+  .pass .head { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; padding: 14px 16px; text-align: left; }
+  .drag + .head { padding-left: 4px; }
+  .drag { display: flex; align-items: center; justify-content: center; width: 40px; flex-shrink: 0; color: var(--muted); cursor: grab; touch-action: none; border-radius: var(--ha-card-border-radius, 12px) 0 0 var(--ha-card-border-radius, 12px); }
+  .drag:hover { color: var(--primary-text-color); }
+  .pass { position: relative; transition: border-color .15s, transform .15s; }
+  .pass.dragging { z-index: 2; transition: none; box-shadow: 0 8px 24px #0000004d; border-color: var(--accent); cursor: grabbing; }
   .head ha-icon { color: var(--muted); }
   .head .dot { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--well); flex-shrink: 0; }
   .pass.open .head .dot, .pass.running .head .dot { background: var(--tint); }
@@ -247,7 +253,8 @@ class VacuumSchedulerCard extends HTMLElement {
     this.shadowRoot.addEventListener("pointerdown", (e) => this._dragStart(e));
     this.shadowRoot.addEventListener("pointermove", (e) => this._dragMove(e));
     this.shadowRoot.addEventListener("pointerup", () => this._dragEnd());
-    this.shadowRoot.addEventListener("pointercancel", () => this._dragEnd());
+    this.shadowRoot.addEventListener("pointercancel", () => this._dragEnd(true));
+    this.shadowRoot.addEventListener("keydown", (e) => this._onKey(e));
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
   }
 
@@ -555,7 +562,68 @@ class VacuumSchedulerCard extends HTMLElement {
     return [Math.min(map.width, Math.max(0, x)), Math.min(map.height, Math.max(0, y))];
   }
 
+  // Passes are put in order by dragging their handle; the list is the order they run in.
+  _passDragStart(e, handle) {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const items = [...this.shadowRoot.querySelectorAll(".pass")];
+    const item = handle.closest(".pass");
+    const rects = items.map((el) => el.getBoundingClientRect());
+    this._drag = { pass: true, items, item, rects, from: items.indexOf(item), to: items.indexOf(item), startY: e.clientY };
+    item.classList.add("dragging");
+  }
+
+  _passDragMove(e) {
+    const { items, item, rects, from, startY } = this._drag;
+    const dy = e.clientY - startY;
+    item.style.transform = `translateY(${dy}px)`;
+    // Where its middle is now, among the others' middles.
+    const middle = rects[from].top + rects[from].height / 2 + dy;
+    let to = from;
+    rects.forEach((r, i) => {
+      const center = r.top + r.height / 2;
+      if (i < from && middle < center) to = Math.min(to, i);
+      if (i > from && middle > center) to = Math.max(to, i);
+    });
+    this._drag.to = to;
+    const step = rects[from].height + 10;
+    items.forEach((el, i) => {
+      if (el === item) return;
+      const shift = i > from && i <= to ? -step : i < from && i >= to ? step : 0;
+      el.style.transform = shift ? `translateY(${shift}px)` : "";
+    });
+  }
+
+  _passDragEnd(cancelled) {
+    const { items, from, to } = this._drag;
+    this._drag = null;
+    items.forEach((el) => {
+      el.style.transform = "";
+      el.classList.remove("dragging");
+    });
+    if (cancelled || from === to) return this._render();
+    this._movePass(from, to);
+  }
+
+  _movePass(from, to) {
+    const blocks = [...this._blocks[this._tab()]];
+    if (to < 0 || to >= blocks.length) return;
+    blocks.splice(to, 0, ...blocks.splice(from, 1));
+    this._saveBlocks(blocks);
+  }
+
+  _onKey(e) {
+    const handle = e.target.closest?.("[data-drag-pass]");
+    if (!handle || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+    e.preventDefault();
+    const blocks = this._blocks[this._tab()];
+    const from = blocks.findIndex((b) => b.id === handle.dataset.dragPass);
+    this._movePass(from, from + (e.key === "ArrowUp" ? -1 : 1));
+  }
+
   _dragStart(e) {
+    const handle = e.target.closest?.("[data-drag-pass]");
+    if (handle && !this._drag) return this._passDragStart(e, handle);
     const svg = e.target.closest?.(".map");
     if (!svg || this._drag) return;
     e.preventDefault();
@@ -574,6 +642,7 @@ class VacuumSchedulerCard extends HTMLElement {
 
   _dragMove(e) {
     if (!this._drag) return;
+    if (this._drag.pass) return this._passDragMove(e);
     const { start, box, mode } = this._drag;
     const map = this._draftMap();
     const at = this._pointer(e);
@@ -590,8 +659,9 @@ class VacuumSchedulerCard extends HTMLElement {
     this.shadowRoot.querySelector(".size").textContent = sizeText(this._draft.coords);
   }
 
-  _dragEnd() {
+  _dragEnd(cancelled = false) {
     if (!this._drag) return;
+    if (this._drag.pass) return this._passDragEnd(cancelled);
     const { before } = this._drag;
     this._drag = null;
     const [x1, y1, x2, y2] = this._draft.coords;
@@ -875,6 +945,12 @@ class VacuumSchedulerCard extends HTMLElement {
 
     return `
       <div class="pass ${open ? "open" : ""} ${running ? "running" : ""}">
+        <div class="headrow">
+        ${
+          this._blocks[this._tab()].length > 1
+            ? `<button class="drag" data-drag-pass="${esc(block.id)}" aria-label="Flytta passet, eller använd piltangenterna"><ha-icon icon="mdi:drag"></ha-icon></button>`
+            : ""
+        }
         <button class="head" data-action="open" data-id="${esc(block.id)}" aria-expanded="${open}">
           <span class="dot"><ha-icon icon="${mode.icon}"></ha-icon></span>
           <div class="grow">
@@ -883,6 +959,7 @@ class VacuumSchedulerCard extends HTMLElement {
           </div>
           <ha-icon icon="mdi:chevron-${open ? "up" : "down"}"></ha-icon>
         </button>
+        </div>
         ${
           open
             ? `<div class="editor">

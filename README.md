@@ -70,7 +70,9 @@ Kräver Home Assistant 2024.7 eller senare.
 ## Vad integrationen gör
 
 Den **bygger och sparar pass, och kör dem ett i taget när huset varit tomt
-tillräckligt länge**. Kommer någon hem mitt i ett pass avbryts städningen och
+tillräckligt länge**, i den ordning de står i panelen. Dra i handtaget till
+vänster om ett pass för att flytta det (eller markera handtaget och använd
+piltangenterna). Ett pass som avbröts halvvägs går alltid först. Kommer någon hem mitt i ett pass avbryts städningen och
 dammsugaren åker till dockan. Nästa gång huset varit tomt fortsätter passet där
 det var: färdiga rum hoppas över, och i rummet som avbröts körs de varv som var
 kvar. Hur många varv den hann räknas ut från Roborocks sensor *Städförlopp*
