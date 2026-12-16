@@ -952,6 +952,12 @@ class VacuumSchedulerCard extends HTMLElement {
     const cycles = block.cycles || 1;
     const name = this._blockName(block);
     const off = this._blockName({ rooms: (block.rooms || []).filter((id) => id in this._paused) });
+    const parts = [
+      ...this._rooms.filter((r) => (block.rooms || []).includes(r.segment_id)).map((r) => [r.segment_id, r.name]),
+      ...this._zones.filter((z) => (block.zones || []).includes(z.id)).map((z) => [`zone:${z.id}`, z.name]),
+    ];
+    // A pass of only every-time rooms and zones is never done for the day.
+    const eachOnly = parts.length > 0 && parts.every(([key]) => (block.first_each_time || []).includes(key));
     const meta = [
       [
         mode.label,
@@ -960,13 +966,9 @@ class VacuumSchedulerCard extends HTMLElement {
           .map((key) => optionLabel(block[key]).toLowerCase()),
       ].join(", "),
       `${cycles} varv`,
-      running ? "Körs nu" : this._lastRun(block),
+      running ? "Körs nu" : eachOnly ? "Körs varje gång alla gått hemifrån" : this._lastRun(block),
       off && `Avstängt: ${off}`,
     ].filter(Boolean);
-    const parts = [
-      ...this._rooms.filter((r) => (block.rooms || []).includes(r.segment_id)).map((r) => [r.segment_id, r.name]),
-      ...this._zones.filter((z) => (block.zones || []).includes(z.id)).map((z) => [`zone:${z.id}`, z.name]),
-    ];
     const restartAfter = block.restart_after ?? DEFAULT_RESTART_AFTER;
     const chip = (action, id, label, selected, icon, extra = "", after = "") => `
       <button class="chip ${selected ? "selected" : ""} ${extra}" data-action="${action}" data-id="${esc(id)}" aria-pressed="${selected}">
@@ -978,6 +980,7 @@ class VacuumSchedulerCard extends HTMLElement {
       return kind ? `<span class="mark ${kind.cls}" title="${kind.tag}"><ha-icon icon="${kind.icon}"></ha-icon></span>` : "";
     };
     const tags = Object.entries(FIRST_KINDS)
+      .filter(([kind]) => !(eachOnly && kind === "first_each_time"))
       .map(([kind, k]) => {
         const names = parts.filter(([key]) => firstKind(key) === kind).map(([, label]) => label);
         return names.length
