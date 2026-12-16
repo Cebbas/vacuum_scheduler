@@ -1113,6 +1113,17 @@ async def test_away_when_home_assistant_has_started_counts_down(hass, start):
     assert hass.states.get("sensor.vacuum_scheduler_status").state == "countdown"
 
 
+async def test_status_says_when_the_house_is_empty(hass, start):
+    await start()
+    empty = lambda: hass.states.get("sensor.vacuum_scheduler_status").attributes["house_empty"]
+    assert empty() is False
+    await leave(hass)
+    assert empty() is True
+    hass.states.async_set(HOME, "1")
+    await hass.async_block_till_done()
+    assert empty() is False
+
+
 async def test_status_finds_the_map_once_the_robot_has_loaded(hass, start):
     await _phone_and_map(hass)
     await start()

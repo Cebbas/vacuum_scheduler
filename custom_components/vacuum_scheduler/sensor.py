@@ -12,11 +12,17 @@ from . import (
     _device_sensor,
     _entry_value,
     _held_by,
+    _house_is_empty,
     clean_options,
     map_image_entity,
     remaining_jobs,
 )
-from .const import CONF_VACUUM_ENTITY, DOMAIN, EVENT_SCHEDULE_UPDATED
+from .const import (
+    CONF_PRESENCE_ENTITY,
+    CONF_VACUUM_ENTITY,
+    DOMAIN,
+    EVENT_SCHEDULE_UPDATED,
+)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback):
@@ -96,14 +102,17 @@ class VacuumSchedulerStatusSensor(SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         # The robot's map and sensors may load after us: look again when it changes.
-        vacuum = _entry_value(self._entry, CONF_VACUUM_ENTITY)
-        if vacuum:
+        # And whether the house is empty, for the panel.
+        watched = [
+            e for e in (_entry_value(self._entry, CONF_VACUUM_ENTITY), _entry_value(self._entry, CONF_PRESENCE_ENTITY)) if e
+        ]
+        if watched:
 
             @callback
             def _refresh(_event) -> None:
                 self.async_write_ha_state()
 
-            self.async_on_remove(async_track_state_change_event(self.hass, [vacuum], _refresh))
+            self.async_on_remove(async_track_state_change_event(self.hass, watched, _refresh))
 
     @property
     def native_value(self) -> str:
@@ -126,6 +135,7 @@ class VacuumSchedulerStatusSensor(SensorEntity):
             "map_entity": map_image_entity(self.hass, vacuum),
             "clean_options": clean_options(self.hass, self._entry),
             "active_profile": _active_profile(self.hass, self._entry),
+            "house_empty": _house_is_empty(self.hass, self._entry),
             "held_by": _held_by(self.hass, self._entry),
             "current_block": self._data["current_block"],
             "current_job": self._data.get("current_job"),

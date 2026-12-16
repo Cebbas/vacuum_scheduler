@@ -865,6 +865,14 @@ class VacuumSchedulerCard extends HTMLElement {
     const latest = days.length ? Math.min(...days) : null;
     const last =
       latest == null ? "" : latest <= 0 ? "Städat idag" : latest === 1 ? "Städat igår" : `Städat för ${latest} dagar sedan`;
+    if (status.house_empty) {
+      // Nothing left for this time away; the every-time ones run again next time.
+      return {
+        icon: "mdi:check-circle-outline",
+        title: "Allt är städat",
+        sub: ["Huset är tomt", last, profile && `Profil: ${profile}`].filter(Boolean).join(" · "),
+      };
+    }
     return {
       icon: "mdi:home-account",
       title: "Väntar på att huset blir tomt",
